@@ -1,3 +1,7 @@
+# This file is a decision log, not a proof: it is correct for the components that exist
+# today and says nothing about one added tomorrow. Every entry is a decision someone
+# made about reachability; a new exported component fails the build until it is added
+# here with its reason.
 # Components that are exported without a permission, and why. Anything exported without a
 # permission and not named here fails the build.
 com.sec.android.app.myfiles.ui.MainActivity | the launcher entry

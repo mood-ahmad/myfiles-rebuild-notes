@@ -133,10 +133,14 @@ def main(argv=None):
 
     checked = 0
     bad = []
+    components = []
     leftovers = []
 
     for off, name_idx, _attrs in axml.walk(data, pool):
         elem = strings[name_idx]
+        # Components are collected in document order; an intent-filter is a sibling that
+        # follows its component, so the last component seen owns it. The element's own
+        # chunk size does not include its children, which is why this is not a subtree walk.
         if elem in ("receiver", "service", "activity", "provider", "activity-alias"):
             _cnt = struct.unpack_from("<H", data, off + 28)[0]
             _start = struct.unpack_from("<H", data, off + 24)[0]
@@ -151,9 +155,9 @@ def main(argv=None):
                     _exported = bool(_dv)
                 elif _an == "permission":
                     _perm = strings[_dv]
-            if _exported and not _perm and _name not in allowed_exported:
-                bad.append("%s %s is exported without a permission and is not in the allowlist"
-                           % (elem, _name))
+            components.append([elem, _name, _exported, _perm, False])
+        elif elem == "intent-filter" and components:
+            components[-1][4] = True
         acount = struct.unpack_from("<H", data, off + 28)[0]
         astart = struct.unpack_from("<H", data, off + 24)[0]
         for i in range(acount):
@@ -197,6 +201,16 @@ def main(argv=None):
                                    % (elem, attr, raw_value))
             if is_old(value):
                 leftovers.append("%s@%s = %r" % (elem, attr, value))
+
+    # A component with an intent-filter and no explicit android:exported is exported by
+    # the pre-Android-12 default. This manifest targets 37, where aapt2 rejects that, so
+    # its presence here means the manifest came from somewhere else: treat it as exported
+    # and unauthorised rather than assume.
+    for _elem, _name, _exported, _perm, _filter in components:
+        if (_exported or (_exported is None and _filter)) and not _perm \
+                and _name not in allowed_exported:
+            bad.append("%s %s is exported without a permission and is not in the allowlist"
+                       % (_elem, _name))
 
     launcher_fail = False
     if args.expect_launcher:
