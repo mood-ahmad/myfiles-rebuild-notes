@@ -1,0 +1,43 @@
+--- myfiles_dec/smali_classes3/rl/d.smali
++++ mod/smali_classes3/rl/d.smali
+@@ -189,33 +189,13 @@
+ 
+     :cond_5
+     :goto_0
+-    sget-object v1, Lz5/u;->b:Ltl/v;
+-
+-    if-eqz v1, :cond_6
+-
+-    sget-object v1, Lzj/d;->b:Landroid/content/Context;
+-
+-    if-eqz v1, :cond_6
+-
+-    sget-object v2, Ltl/d0;->g:Ltl/i1;
+-
+-    invoke-virtual {v2, v1}, Ltl/i1;->e(Landroid/content/Context;)Ltl/d0;
+-
+-    move-result-object v2
+-
+-    iget-boolean v2, v2, Ltl/d0;->b:Z
+-
+-    if-nez v2, :cond_6
+-
+-    invoke-static {v1}, Ltl/a;->a(Landroid/content/Context;)Z
+-
+-    move-result v1
+-
+-    if-nez v1, :cond_6
+-
+-    sget-object v1, Lrm/h;->e0:Lrm/h;
+-
+-    goto :goto_1
++    # Manage storage is served by Samsung Settings' MyFilesProvider
++    # (com.samsung.android.settings.analyzestorage), which only grants
++    # com.sec.android.app.myfiles.permission.READ/WRITE to Samsung-signed
++    # callers. This package can never hold those permissions, so always take
++    # the app's own unsupported path instead of opening ManageStorageHomePage
++    # (it crashed in ManageStorageHomeController.loadHomeSummary).
++    goto :cond_6
+ 
+     :cond_6
+     const-string v1, "AnalyzeStorage is not supported in this mode, So MyFiles home screen will be opened."

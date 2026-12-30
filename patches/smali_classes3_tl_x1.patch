@@ -1,0 +1,159 @@
+--- myfiles_dec/smali_classes3/tl/x1.smali	2026-12-30 05:38:22.644947367 +0200
++++ mod/smali_classes3/tl/x1.smali	2026-12-30 14:40:51.734950843 +0200
+@@ -734,153 +734,11 @@
+ .end method
+ 
+ .method public final l(Landroid/content/Context;)Z
+-    .locals 4
++    .locals 1
+ 
+-    const-string p0, "UserInfoCheckerImpl"
++    const/4 v0, 0x1
+ 
+-    const-string v0, "isMainUser() ] currentUserId "
+-
+-    const-string v1, "context"
+-
+-    invoke-static {p1, v1}, Lkotlin/jvm/internal/j;->e(Ljava/lang/Object;Ljava/lang/String;)V
+-
+-    const/4 v1, 0x0
+-
+-    :try_start_0
+-    const-string v2, "user"
+-
+-    invoke-virtual {p1, v2}, Landroid/content/Context;->getSystemService(Ljava/lang/String;)Ljava/lang/Object;
+-
+-    move-result-object p1
+-
+-    const-string v2, "null cannot be cast to non-null type android.os.UserManager"
+-
+-    invoke-static {p1, v2}, Lkotlin/jvm/internal/j;->c(Ljava/lang/Object;Ljava/lang/String;)V
+-
+-    check-cast p1, Landroid/os/UserManager;
+-
+-    invoke-static {}, Landroid/os/UserHandle;->semGetMyUserId()I
+-
+-    move-result v2
+-
+-    invoke-virtual {p1, v2}, Landroid/os/UserManager;->semGetSemUserInfo(I)Landroid/content/pm/SemUserInfo;
+-
+-    move-result-object p1
+-
+-    if-nez p1, :cond_0
+-
+-    return v1
+-
+-    :cond_0
+-    const/16 v3, 0x4000
+-
+-    invoke-virtual {p1, v3}, Landroid/content/pm/SemUserInfo;->hasFlags(I)Z
+-
+-    move-result v3
+-
+-    if-eqz v3, :cond_1
+-
+-    const/4 p0, 0x1
+-
+-    return p0
+-
+-    :cond_1
+-    const/high16 v3, 0x20000
+-
+-    invoke-virtual {p1, v3}, Landroid/content/pm/SemUserInfo;->hasFlags(I)Z
+-
+-    move-result v3
+-
+-    if-eqz v3, :cond_2
+-
+-    const-string p1, "Secure Folder Profile"
+-
+-    goto :goto_0
+-
+-    :catch_0
+-    move-exception p1
+-
+-    goto :goto_1
+-
+-    :cond_2
+-    const/high16 v3, 0x20000000
+-
+-    invoke-virtual {p1, v3}, Landroid/content/pm/SemUserInfo;->hasFlags(I)Z
+-
+-    move-result v3
+-
+-    if-eqz v3, :cond_3
+-
+-    const-string p1, "Dual Messenger Profile"
+-
+-    goto :goto_0
+-
+-    :cond_3
+-    const/high16 v3, 0x10000000
+-
+-    invoke-virtual {p1, v3}, Landroid/content/pm/SemUserInfo;->hasFlags(I)Z
+-
+-    move-result v3
+-
+-    if-eqz v3, :cond_4
+-
+-    const-string p1, "Knox WorkSpace Profile"
+-
+-    goto :goto_0
+-
+-    :cond_4
+-    const/high16 v3, 0x40000000    # 2.0f
+-
+-    invoke-virtual {p1, v3}, Landroid/content/pm/SemUserInfo;->hasFlags(I)Z
+-
+-    move-result p1
+-
+-    if-eqz p1, :cond_5
+-
+-    const-string p1, "Knox App Profile"
+-
+-    goto :goto_0
+-
+-    :cond_5
+-    const-string p1, "not Main user"
+-
+-    :goto_0
+-    new-instance v3, Ljava/lang/StringBuilder;
+-
+-    invoke-direct {v3, v0}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+-
+-    invoke-virtual {v3, v2}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+-
+-    const-string v0, " is "
+-
+-    invoke-virtual {v3, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+-
+-    invoke-virtual {v3, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+-
+-    const-string p1, " ."
+-
+-    invoke-virtual {v3, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+-
+-    invoke-virtual {v3}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+-
+-    move-result-object p1
+-
+-    invoke-static {p0, p1}, Leh/a;->b(Ljava/lang/String;Ljava/lang/String;)V
+-    :try_end_0
+-    .catch Ljava/lang/NoSuchMethodError; {:try_start_0 .. :try_end_0} :catch_0
+-
+-    return v1
+-
+-    :goto_1
+-    invoke-virtual {p1}, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+-
+-    move-result-object p1
+-
+-    const-string v0, "isMainUser() ] Exception e : "
+-
+-    invoke-static {v0, p1, p0}, Lcom/sec/android/app/myfiles/ui/menu/operator/a;->p(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+-
+-    return v1
++    return v0
+ .end method
+ 
+ .method public final m()Z
