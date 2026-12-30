@@ -92,6 +92,10 @@ What the script does:
    rebuilt dex files, dropping only `SEC-INF/*` and the original signature files.
 7. `zipalign -P 16 -f 4`, then `apksigner sign` with the keystore. v1 is off and v2 and
    v3 are both written, which is what the Releasing section describes.
+   The build also records whether the tree was dirty in `build-info.json`, and `check-release.py`
+   refuses any APK whose build-info says it was. That guarantee starts at v0.2.9: the earlier
+   releases carry no `dirty` key, and the checker lets them through because an APK that never
+   recorded the state cannot be judged on it.
    The passwords reach apksigner through mode-600 files, not through argv.
 8. Verification of the built APK, all fatal: permission/provider references and raw vs
    typed values, exactly one LAUNCHER entry owned by `MAIN_ACTIVITY` with MAIN, no
