@@ -161,3 +161,29 @@ The honest limit on proof: nothing in this environment can make a delete-check f
 so what a build proves is that the retry path exists, applies and is reachable in the dex. What
 settles that it fires is one logcat line from the phone on a genuine failure, which is why the patch
 should carry a `Log.w(TAG, ...)` marker at the re-entry rather than staying silent.
+
+### Counters do not update after a delete or an extract - never fired (open, no patch yet)
+
+The symptom is Mohamad's, not a guess at a cause: the numbers on the home screen stay as they were
+after a delete or an extract finishes.
+
+What the code says. There is exactly one in-place refresh channel for the home screen: `HomePage`
+registers a `tl/j1` listener in `onCreate` (`HomePage.smali:1313`, into the static `tl/l1.b` set), and
+`tl/k1.invokeSuspend` walks that set calling `updateState(II)` on each listener. Searching the whole
+tree for callers of the notifier finds three: `FormatProgressDialogFragment` (and its progress
+callback), `StorageDetailsPage`, and `DefaultEmptyView`. The delete path and the extract path are not
+among them, so the notification that would repaint the counters is never sent for either operation.
+
+Two other refresh paths were checked so they are not mistaken for the missing one later.
+`StorageMonitorReceiver` observes a storage `Uri` and posts to a worker (`ui/pages/home/b`); that is
+the mount/unmount path, not a file-change path. And `HomePage.onResume` does ask for a refresh when
+`isLoadingCompleted` is set - it dispatches command `0x12f` into the controller's `SparseArray`, and
+otherwise calls `ok/r.s()` for the initial load. That is why leaving the page and coming back shows
+the right numbers while staying on it does not: the refresh exists, and delete and extract never
+reach it.
+
+Still unresolved, and the one read that would close it: what command `0x12f` dispatches to. It decides
+whether the fix is to call the same thing the resume path calls, or to send the `tl/l1` notification
+from the operation completion. The first is smaller and reuses a path the app already exercises.
+
+No patch, no build. The fix waits on that read.
