@@ -1,0 +1,26 @@
+--- a/smali_classes3/kotlin/jvm/internal/x.smali
++++ b/smali_classes3/kotlin/jvm/internal/x.smali
+@@ -76,9 +76,13 @@
+ 
+     const/4 v7, 0x0
+ 
++    :try_start_space
+     invoke-virtual {p1, p0, v4, v7, v7}, Landroid/content/ContentResolver;->query(Landroid/net/Uri;[Ljava/lang/String;Landroid/os/Bundle;Landroid/os/CancellationSignal;)Landroid/database/Cursor;
+ 
+     move-result-object p0
++    :try_end_space
++
++    .catch Ljava/lang/Exception; {:try_start_space .. :try_end_space} :catch_space
+ 
+     if-eqz p0, :cond_2
+ 
+@@ -186,6 +190,9 @@
+ 
+     :cond_5
+     return-object v1
++
++    :catch_space
++    return-object v1
+ .end method
+ 
+ .method public static B(I)J
