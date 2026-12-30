@@ -27,28 +27,40 @@ def parse_pool(data, off):
     return dict(off=off, size=size, cnt=cnt, styc=styc, flags=flags, strings=strings, utf8=utf8, end=off+size)
 
 def build_pool(pool, newstrings):
+    # Styles are not carried through: refuse rather than silently drop them.
+    if pool.get('styc'):
+        raise SystemExit("error: the string pool carries %d style spans, which this "
+                         "builder cannot reproduce" % pool['styc'])
     utf8=pool['utf8']; out=bytearray()
     offsets=[]; data=bytearray()
     for s in newstrings:
         offsets.append(len(data))
+        # Length fields count UTF-16 code units, not Python characters: an astral
+        # character (emoji) is one code point but two code units.
+        u16 = len(s.encode('utf-16-le'))//2
         if utf8:
             b=s.encode('utf-8')
-            if len(s)>0x7f: data += bytes([0x80|((len(s)>>8)&0x7f), len(s)&0xff])
-            else: data.append(len(s))
+            # In UTF-8 mode the first field is the UTF-16 length, the second the
+            # UTF-8 byte length.
+            if u16>0x7f: data += bytes([0x80|((u16>>8)&0x7f), u16&0xff])
+            else: data.append(u16)
             if len(b)>0x7f: data += bytes([0x80|((len(b)>>8)&0x7f), len(b)&0xff])
             else: data.append(len(b))
             data += b + b'\x00'
         else:
             b=s.encode('utf-16-le')
-            if len(s)>0x7fff: data += struct.pack('<HH', 0x8000|((len(s)>>16)&0x7fff), len(s)&0xffff)
-            else: data += struct.pack('<H', len(s))
+            if u16>0x7fff: data += struct.pack('<HH', 0x8000|((u16>>16)&0x7fff), u16&0xffff)
+            else: data += struct.pack('<H', u16)
             data += b + b'\x00\x00'
     while len(data)%4: data += b'\x00'
     offs=b''.join(struct.pack('<I',o) for o in offsets)
     strstart=28+len(offs)
     size=strstart+len(data)
     out += struct.pack('<HHI', RES_STRING_POOL, 28, size)
-    out += struct.pack('<IIIII', len(newstrings), 0, pool['flags'], strstart, 0)
+    flags = pool['flags']
+    if len(newstrings) > pool['cnt']:
+        flags &= ~0x01  # SORTED_FLAG: appended strings are not in order
+    out += struct.pack('<IIIII', len(newstrings), 0, flags, strstart, 0)
     out += offs + data
     return bytes(out)
 

@@ -71,6 +71,8 @@ DEFAULT_REMOVE = (
     "androidx.test.core.app.InstrumentationActivityInvoker$EmptyFloatingActivity",
 )
 
+LAUNCHER_CATEGORY = "android.intent.category.LAUNCHER"
+
 ATTR_RAW = 8    # offset of rawValue inside a ResXMLTree_attribute
 ATTR_DATA = 16  # offset of the typed data value
 
@@ -81,6 +83,85 @@ def read_manifest(path):
             return z.read("AndroidManifest.xml")
     with open(path, "rb") as f:
         return f.read()
+
+
+def cut_ranges(data, ranges):
+    """Delete byte ranges (start, end) from ``data`` and fix the file size."""
+    if not ranges:
+        return data, []
+    out = bytearray(data)
+    for start, end in sorted(ranges, reverse=True):
+        del out[start:end]
+    struct.pack_into("<I", out, 4,
+                     struct.unpack_from("<I", out, 4)[0] - sum(e - s for s, e in ranges))
+    return bytes(out), ranges
+
+
+def strip_launcher(data, keep):
+    """Remove every LAUNCHER entry that does not belong to ``keep``.
+
+    For each intent-filter carrying android.intent.category.LAUNCHER whose owning
+    activity is not ``keep``: remove the whole intent-filter when it holds nothing but
+    that category, otherwise remove just the category element. The component itself is
+    never removed - the app may start it internally.
+    """
+    pool = axml.parse_pool(data, 8)
+    strings = pool["strings"]
+    total = struct.unpack_from("<I", data, 4)[0]
+    pos = pool["end"]
+    stack = []          # (element name, attrs dict)
+    filters = []        # dicts for open intent-filters
+    cuts = []
+
+    def attrs_of(off):
+        out = {}
+        acount = struct.unpack_from("<H", data, off + 28)[0]
+        astart = struct.unpack_from("<H", data, off + 24)[0]
+        for i in range(acount):
+            a = off + 16 + astart + i * 20
+            _ns, nm, _raw, _vs, _r0, dt, dv = struct.unpack_from("<IIIHBBI", data, a)
+            if dt == 0x03:
+                out[strings[nm]] = strings[dv]
+        return out
+
+    while pos < total:
+        ctype, _hsz, csize = struct.unpack_from("<HHI", data, pos)
+        if csize <= 0:
+            raise SystemExit("error: bad chunk size at %d" % pos)
+        if ctype == RES_XML_START_ELEMENT:
+            name = strings[struct.unpack_from("<I", data, pos + 20)[0]]
+            attrs = attrs_of(pos)
+            if name == "intent-filter":
+                owner = None
+                for n, a in reversed(stack):
+                    if n in ("activity", "activity-alias"):
+                        owner = a.get("name")
+                        break
+                filters.append({"start": pos, "end": None, "owner": owner,
+                                "actions": 0, "children": 0, "cat": None})
+            elif filters:
+                f = filters[-1]
+                f["children"] += 1
+                if name == "action":
+                    f["actions"] += 1
+                elif name == "category" and attrs.get("name") == LAUNCHER_CATEGORY:
+                    f["cat"] = (pos, pos + csize)
+            stack.append((name, attrs))
+        elif ctype == RES_XML_END_ELEMENT:
+            name = strings[struct.unpack_from("<I", data, pos + 20)[0]]
+            if name == "intent-filter" and filters:
+                f = filters.pop()
+                f["end"] = pos + csize
+                if f["cat"] and f["owner"] != keep:
+                    if f["actions"] == 0 and f["children"] == 1:
+                        cuts.append((f["start"], f["end"]))
+                    else:
+                        cuts.append(f["cat"])
+            if stack:
+                stack.pop()
+        pos += csize
+
+    return cut_ranges(data, cuts)
 
 
 def remove_elements(data, names):
@@ -154,6 +235,9 @@ def main(argv=None):
                    help="remove this activity element entirely (repeatable)")
     p.add_argument("--keep-test-activities", action="store_true",
                    help="do not remove the androidx.test invoker activities")
+    p.add_argument("--keep-launcher", default="com.sec.android.app.myfiles.ui.MainActivity",
+                   help="the only activity allowed a LAUNCHER entry "
+                        "(default: %(default)s)")
     args = p.parse_args(argv)
 
     old, new = args.old, args.new
@@ -257,6 +341,10 @@ def main(argv=None):
     out, removed = remove_elements(bytes(out), set(remove))
     for start, end in removed:
         print("removed element at %d (%d bytes)" % (start, end - start))
+
+    out, stripped = strip_launcher(bytes(out), args.keep_launcher)
+    for start, end in stripped:
+        print("removed launcher entry at %d (%d bytes)" % (start, end - start))
 
     with open(args.out, "wb") as f:
         f.write(out)

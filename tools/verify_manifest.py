@@ -39,10 +39,65 @@ def read_manifest(path):
         return f.read()
 
 
+def launcher_filters(data, pool):
+    """Every intent-filter carrying android.intent.category.LAUNCHER, with its owner."""
+    strings = pool["strings"]
+    total = struct.unpack_from("<I", data, 4)[0]
+    pos = pool["end"]
+    stack = []
+    filters = []
+    found = []
+
+    def attrs_of(off):
+        out = {}
+        acount = struct.unpack_from("<H", data, off + 28)[0]
+        astart = struct.unpack_from("<H", data, off + 24)[0]
+        for i in range(acount):
+            a = off + 16 + astart + i * 20
+            _ns, nm, _raw, _vs, _r0, dt, dv = struct.unpack_from("<IIIHBBI", data, a)
+            if dt == 0x03:
+                out[strings[nm]] = strings[dv]
+        return out
+
+    while pos < total:
+        ctype, _hsz, csize = struct.unpack_from("<HHI", data, pos)
+        if csize <= 0:
+            break
+        if ctype == 0x0102:
+            name = strings[struct.unpack_from("<I", data, pos + 20)[0]]
+            attrs = attrs_of(pos)
+            if name == "intent-filter":
+                owner = None
+                for n, a in reversed(stack):
+                    if n in ("activity", "activity-alias"):
+                        owner = a.get("name")
+                        break
+                filters.append({"owner": owner, "actions": [], "cats": []})
+            elif filters:
+                if name == "action":
+                    filters[-1]["actions"].append(attrs.get("name"))
+                elif name == "category":
+                    filters[-1]["cats"].append(attrs.get("name"))
+            stack.append((name, attrs))
+        elif ctype == 0x0103:
+            name = strings[struct.unpack_from("<I", data, pos + 20)[0]]
+            if name == "intent-filter" and filters:
+                f = filters.pop()
+                if "android.intent.category.LAUNCHER" in f["cats"]:
+                    found.append(f)
+            if stack:
+                stack.pop()
+        pos += csize
+    return found
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--src", required=True, help="patched binary manifest (or an APK)")
     p.add_argument("--old", default="com.sec.android.app.myfiles")
+    p.add_argument("--expect-launcher", default=None, metavar="CLASS",
+                   help="assert exactly one LAUNCHER intent-filter, owned by CLASS, "
+                        "carrying android.intent.action.MAIN")
     args = p.parse_args(argv)
 
     data = read_manifest(args.src)
@@ -62,7 +117,7 @@ def main(argv=None):
         astart = struct.unpack_from("<H", data, off + 24)[0]
         for i in range(acount):
             a = off + 16 + astart + i * 20
-            _ns, name, _raw, _vsize, _res0, dtype, dval = struct.unpack_from(
+            _ns, name, raw_idx, _vsize, _res0, dtype, dval = struct.unpack_from(
                 "<IIIHBBI", data, a)
             if dtype != 0x03:
                 continue
@@ -81,8 +136,37 @@ def main(argv=None):
                 for part in parts:
                     if is_old(part):
                         bad.append("%s@%s = %r" % (elem, attr, value))
+                # The installer reads rawValue, not the typed value: both must agree.
+                if raw_idx != 0xFFFFFFFF and raw_idx < len(strings):
+                    raw_value = strings[raw_idx]
+                    if raw_value != value:
+                        bad.append("%s@%s: rawValue %r != typed value %r"
+                                   % (elem, attr, raw_value, value))
+                    elif is_old(raw_value):
+                        bad.append("%s@%s: rawValue %r still references the old package"
+                                   % (elem, attr, raw_value))
             if is_old(value):
                 leftovers.append("%s@%s = %r" % (elem, attr, value))
+
+    launcher_fail = False
+    if args.expect_launcher:
+        filters = launcher_filters(data, pool)
+        print("LAUNCHER intent-filters: %d" % len(filters))
+        for f in filters:
+            print("  owner=%s actions=%s" % (f["owner"], f["actions"]))
+        if len(filters) != 1:
+            print("FAIL: expected exactly one LAUNCHER intent-filter, found %d"
+                  % len(filters))
+            launcher_fail = True
+        elif filters[0]["owner"] != args.expect_launcher:
+            print("FAIL: LAUNCHER owner is %r, expected %r"
+                  % (filters[0]["owner"], args.expect_launcher))
+            launcher_fail = True
+        elif "android.intent.action.MAIN" not in filters[0]["actions"]:
+            print("FAIL: the LAUNCHER filter carries no android.intent.action.MAIN")
+            launcher_fail = True
+        else:
+            print("OK: exactly one LAUNCHER entry, %s with MAIN" % args.expect_launcher)
 
     print("checked %d permission/provider attributes against %r" % (checked, args.old))
     if bad:
@@ -97,7 +181,7 @@ def main(argv=None):
               "names are expected here and are not rewritten):" % len(leftovers))
         for l in leftovers:
             print("  " + l)
-    return 1 if bad else 0
+    return 1 if (bad or launcher_fail) else 0
 
 
 if __name__ == "__main__":

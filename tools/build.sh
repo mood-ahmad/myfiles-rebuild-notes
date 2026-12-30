@@ -49,6 +49,7 @@ PYTHON=${PYTHON:-python3}
 # to pin an exact value.
 VERSION_CODE=${VERSION_CODE:-}
 VERSION_FILE=${VERSION_FILE:-$ROOT/version-code.txt}
+MAIN_ACTIVITY=${MAIN_ACTIVITY:-com.sec.android.app.myfiles.ui.MainActivity}
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -73,18 +74,16 @@ JAVA_MAJOR=$("$JAVA" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | h
 
 if [ -z "$VERSION_CODE" ]; then
   if [ -f "$VERSION_FILE" ]; then
-    CURRENT_CODE=$(tr -dc '0-9' < "$VERSION_FILE")
+    CURRENT_CODE=$(sed -n '1s/^[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$VERSION_FILE")
   else
     CURRENT_CODE=$("$BUILD_TOOLS/aapt2" dump badging "$BASE" 2>/dev/null \
       | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
   fi
-  [ -n "$CURRENT_CODE" ] || die "no versionCode in $VERSION_FILE and none in $BASE; set VERSION_CODE"
+  [ -n "$CURRENT_CODE" ] || die "$VERSION_FILE must contain a single integer on its first line"
   VERSION_CODE=$((CURRENT_CODE + 1))
-  printf '%s\n' "$VERSION_CODE" > "$VERSION_FILE"
-  echo "   versionCode: $VERSION_CODE (bumped from $CURRENT_CODE; commit $VERSION_FILE)"
+  echo "   versionCode: $VERSION_CODE (bumped from $CURRENT_CODE; $VERSION_FILE is written after a successful build)"
 else
-  printf '%s\n' "$VERSION_CODE" > "$VERSION_FILE"
-  echo "   versionCode: $VERSION_CODE (from VERSION_CODE)"
+  echo "   versionCode: $VERSION_CODE (from VERSION_CODE; $VERSION_FILE is written after a successful build)"
 fi
 
 echo "== 0/7 preconditions =="
@@ -150,13 +149,14 @@ if [ "$rc" -ne 0 ]; then
     die "apktool build failed and this is not a resource-compile failure"
   fi
 fi
-for d in classes.dex classes2.dex classes3.dex; do
-  f=$TREE/build/apk/$d
-  [ -f "$f" ] || die "dex rebuild produced no $d"
-  [ -s "$f" ] || die "dex rebuild produced an empty $d"
-  "$BUILD_TOOLS/dexdump" -f "$f" >/dev/null 2>&1 || die "dexdump cannot parse $d"
-  echo "   $d $(stat -c%s "$f") bytes, dexdump ok"
+mapfile -t DEXES < <(find "$TREE/build/apk" -maxdepth 1 -name 'classes*.dex' | sort -V)
+[ ${#DEXES[@]} -gt 0 ] || die "dex rebuild produced no classes*.dex"
+for f in "${DEXES[@]}"; do
+  [ -s "$f" ] || die "dex rebuild produced an empty $(basename "$f")"
+  "$BUILD_TOOLS/dexdump" -f "$f" >/dev/null 2>&1 || die "dexdump cannot parse $(basename "$f")"
+  echo "   $(basename "$f") $(stat -c%s "$f") bytes, dexdump ok"
 done
+echo "   ${#DEXES[@]} dex files"
 
 # ------------------------------------------------------------- 6. repack
 echo "== 6/7 repack from the original APK =="
@@ -169,8 +169,9 @@ orig, man, arsc, dexdir, out = sys.argv[1:6]
 # ships next to it), which a smali grep cannot see, so removing it was a
 # UnsatisfiedLinkError waiting to happen. 13 MB is the cheaper price.
 drop = set()
+import re
 dex = {n: open(os.path.join(dexdir, n), 'rb').read()
-       for n in ('classes.dex', 'classes2.dex', 'classes3.dex')}
+       for n in os.listdir(dexdir) if re.fullmatch(r'classes\d*\.dex', n)}
 man = open(man, 'rb').read()
 arsc = open(arsc, 'rb').read()
 zin = zipfile.ZipFile(orig)
@@ -195,11 +196,63 @@ PY
 # ------------------------------------------------------------- 7. align + sign
 echo "== 7/7 align and sign =="
 "$BUILD_TOOLS/zipalign" -p -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
-"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" \
-  --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
+# The passwords go through files, not argv: argv is readable from /proc by every
+# process of the same user while apksigner runs.
+umask 077
+printf '%s' "$KS_PASS" > "$WORK/.kspass"
+printf '%s' "$KEY_PASS" > "$WORK/.keypass"
+"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" \
+  --ks-pass "file:$WORK/.kspass" --ks-key-alias "$KEY_ALIAS" \
+  --key-pass "file:$WORK/.keypass" --v1-signing-enabled false \
   --out "$OUT" "$WORK/aligned.apk"
+rm -f "$WORK/.kspass" "$WORK/.keypass"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | head -3
+
+echo "== verify the built APK =="
+"$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$OUT" --old "$OLD_PKG" \
+  --expect-launcher "$MAIN_ACTIVITY" | grep -vE "^  (activity|receiver|service|provider|meta-data|action|application|uses-permission)@"
+"$PYTHON" - "$BASE" "$OUT" "$TREE/build/apk" <<'PYEOF'
+import os, re, sys, zipfile
+base, out, dexdir = sys.argv[1:4]
+nb = set(zipfile.ZipFile(base).namelist())
+zo = zipfile.ZipFile(out)
+no = set(zo.namelist())
+problems = []
+if any(n.startswith('SEC-INF/') for n in no):
+    problems.append('SEC-INF is present')
+sigs = sorted(n for n in no
+              if n.startswith('META-INF/') and n.upper().endswith(('.RSA', '.SF', '.MF')))
+if sigs:
+    problems.append('signature files are present although v1 signing is off: %s' % sigs)
+missing = [n for n in nb if n.startswith('lib/') and n not in no]
+if missing:
+    problems.append('missing native libraries: %s' % missing)
+dexes = sorted(n for n in os.listdir(dexdir) if re.fullmatch(r'classes\d*\.dex', n))
+for d in dexes:
+    if d not in no:
+        problems.append('missing %s' % d)
+    elif zo.read(d) != open(os.path.join(dexdir, d), 'rb').read():
+        problems.append('%s in the APK differs from the rebuilt one' % d)
+extra_dex = [n for n in no if re.fullmatch(r'classes\d*\.dex', n) and n not in dexes]
+if extra_dex:
+    problems.append('unexpected dex files: %s' % extra_dex)
+libs = len([n for n in no if n.startswith('lib/')])
+print("   contents: %d entries, %d dex, %d native libraries, SEC-INF absent, old signatures absent"
+      % (len(no), len(dexes), libs))
+if problems:
+    for p in problems:
+        print("   FAIL: %s" % p)
+    sys.exit(1)
+old_authority = b'com.sec.android.app.myfiles.FileProvider'
+for d in dexes:
+    if old_authority in zo.read(d):
+        problems.append('%s still contains the old FileProvider authority' % d)
+print("   OK: the APK carries exactly the rebuilt dex files and every native library")
+PYEOF
+
+printf '%s\n' "$VERSION_CODE" > "$VERSION_FILE"
 
 echo
 echo "built $OUT ($(stat -c%s "$OUT") bytes)"
+echo "versionCode $VERSION_CODE (recorded in $VERSION_FILE)"
 echo "md5 $(md5sum "$OUT" | cut -d' ' -f1)"
