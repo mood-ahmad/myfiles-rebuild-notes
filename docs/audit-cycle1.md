@@ -33,6 +33,10 @@ numbers are for the commit named in the row, because they move.
 | "No transitions at all" | **refuted** | `ViManager` and `UiViManager` are live: 11 references from `FileListPage`, 7 from `ColumnPreferenceDelegate`, 6 from `SearchFilterView` | documented in the README as a separate working system |
 | A resource edit can ship | **refuted** | the repack copies every `res/` entry from the base APK; only dex, the manifest and `resources.arsc` (package name only) are replaced | written into the README as a hard constraint on the project |
 
+## The UI batch
+
+The six UI reports are triaged in `docs/device-check-list.md`: what is code (fixed or already in the inventory), what is a documented limit, and what needs the phone. Nothing in that batch is marked confirmed on the strength of a report alone.
+
 ## Reading the copy path, for the next person
 
 `si/b` is the local-storage operation class. `f()` is the cross-storage write: it builds the
