@@ -89,6 +89,35 @@ That is the whole change: one field write and a guarded recursive call. It is no
 a two-line patch either, and the version that looks like a two-line patch is the one that would
 silently recurse.
 
+### Manage storage ends the app (reported on the phone, v0.2.8) - open
+
+What is known, and it is not a guess:
+
+- The entry never reaches Samsung's analyzer in any build we ship: `patches/smali_classes3_rl_d_manage_storage.patch`
+  jumps unconditionally to the fallback, which logs "AnalyzeStorage is not supported in this mode, So
+  MyFiles home screen will be opened." and builds an action to open our own home.
+- The action executes in its own constructor: `rl/a.<init>` ends with `invoke-virtual {p0}, Lrl/a;->d()V`
+  (`rl/a.smali:61`), and `d()` is abstract. `rl/f` implements it, so the work happens synchronously
+  before `rl/d`'s `new-instance` returns.
+- `d()` itself contains no `startActivity`, `startActivityForResult` or `startActivityIfNeeded`, and
+  neither `rl/d` nor `rl/a` does. It parses the incoming intent and dispatches.
+- There is no `FLAG_ACTIVITY_CLEAR_TASK`, `FLAG_ACTIVITY_NEW_TASK` or `FLAG_ACTIVITY_CLEAR_TOP`
+  anywhere under `rl/`, so the fallback does not clear our task by flag.
+
+Where to look next, in order: the dispatch inside `rl/f.d()` past the intent parsing; the sibling
+actions that also extend `rl/a` (`rl/b`, `rl/c`, `rl/g`, `rl/j`); and the page framework call that
+actually opens a screen. The question to answer at each step is whether the start is inside a `try`,
+which component it targets, and whether that component is exported in our manifest under the rebuilt
+package name - an unresolvable component thrown outside a try kills the process, which is what landing
+on the launcher looks like.
+
+Samsung's own storage screen cannot be reached from this package at all: it is served by
+`com.samsung.android.settings.analyzestorage`, gated on `com.sec.android.app.myfiles.permission.READ`
+and `WRITE`, which are signature-level and only Samsung-signed callers can hold. If the entry should
+open a storage screen rather than bounce to home, the reachable one is the platform's
+`Settings.ACTION_INTERNAL_STORAGE_SETTINGS`, a public intent with no permission requirement, and the
+fallback would need a `try` around that start plus the home fallback for a device without it.
+
 ## Reading the copy path, for the next person
 
 `si/b` is the local-storage operation class. `f()` is the cross-storage write: it builds the
