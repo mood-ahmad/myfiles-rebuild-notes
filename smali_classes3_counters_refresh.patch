@@ -1,0 +1,47 @@
+diff --git a/smali_classes3/com/sec/android/app/myfiles/presenter/receiver/OperationFinishReceiver.smali b/smali_classes3/com/sec/android/app/myfiles/presenter/receiver/OperationFinishReceiver.smali
+index 32547680..54e0f370 100644
+--- a/smali_classes3/com/sec/android/app/myfiles/presenter/receiver/OperationFinishReceiver.smali
++++ b/smali_classes3/com/sec/android/app/myfiles/presenter/receiver/OperationFinishReceiver.smali
+@@ -199,6 +199,12 @@
+ 
+     invoke-static {p2, p1, p0}, Lcom/sec/android/app/myfiles/ui/menu/operator/a;->v(ILjava/lang/String;Ljava/lang/String;)V
+ 
++    const/4 v0, 0x2
++
++    const/4 v1, 0x0
++
++    invoke-static {p1, v1, v0}, Ltl/l1;->b(Landroid/content/Context;II)V
++
+     if-eq p2, v2, :cond_7
+ 
+     sget-object p0, Lqm/k;->b:Ljava/util/concurrent/ConcurrentHashMap;
+diff --git a/smali_classes3/com/sec/android/app/myfiles/ui/pages/home/HomePage$storageOperationListener$1.smali b/smali_classes3/com/sec/android/app/myfiles/ui/pages/home/HomePage$storageOperationListener$1.smali
+index b0444517..bcb41f44 100644
+--- a/smali_classes3/com/sec/android/app/myfiles/ui/pages/home/HomePage$storageOperationListener$1.smali
++++ b/smali_classes3/com/sec/android/app/myfiles/ui/pages/home/HomePage$storageOperationListener$1.smali
+@@ -130,6 +130,25 @@
+ .method public updateState(II)V
+     .locals 3
+ 
++    const/4 v0, 0x2
++
++    if-ne p1, v0, :cond_2
++
++    iget-object v0, p0, Lcom/sec/android/app/myfiles/ui/pages/home/HomePage$storageOperationListener$1;->this$0:Lcom/sec/android/app/myfiles/ui/pages/home/HomePage;
++
++    invoke-virtual {v0}, Lcom/sec/android/app/myfiles/ui/pages/PageFragment;->getController()Ljk/a;
++
++    move-result-object v0
++
++    check-cast v0, Lnk/e;
++
++    iget-object v0, v0, Lnk/e;->E:Lok/o;
++
++    invoke-virtual {v0}, Lok/o;->c()V
++
++    return-void
++
++    :cond_2
+     const-string v0, "getString(...)"
+ 
+     if-eqz p1, :cond_1
