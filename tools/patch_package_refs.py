@@ -38,12 +38,14 @@ MUST = [
     ("smali_classes3/com/sec/android/app/myfiles/ui/menu/operator/DrawerContextMenuUpdateOperator.smali", OLD, COMPONENT, 1),
     ("smali_classes3/com/sec/android/app/myfiles/ui/utils/SettingsUtils.smali", OLD, COMPONENT, 1),
     ("smali_classes3/com/sec/android/app/myfiles/external/videostreaming/StreamingNotificationReceiver.smali", OLD, COMPONENT, 1),
-    ("smali_classes3/fm/a.smali", OLD, COMPONENT, 1),
+    ("smali_classes3/fm/a.smali", OLD, COMPONENT, 2),
     ("smali_classes3/fm/b.smali", OLD, COMPONENT, 2),
     ("smali_classes3/oh/a.smali", OLD, COMPONENT, 1),
     ("smali_classes3/ol/g.smali", OLD, COMPONENT, 1),
     ("smali_classes3/tl/t.smali", OLD, COMPONENT, 1),
     ("smali_classes3/tl/h.smali", OLD, COMPONENT, 1),
+    ("smali_classes3/tl/a0.smali", OLD, SETCLASS, 1),
+    ("smali_classes3/pg/j.smali", OLD, "Landroidx/activity/b;->i", 1),
     ("smali_classes3/fi/b.smali", OLD, COMPONENT, 1),
     ("smali_classes3/xm/f.smali", OLD, COMPONENT, 1, 40),
     ("smali_classes2/zb/f.smali", OLD, SETCLASS, 1),
@@ -57,8 +59,8 @@ MUST = [
     ("smali_classes3/sg/z1.smali", OLD, SETPACKAGE, 1),
     ("smali_classes3/tl/o0.smali", OLD, SETPACKAGE, 1),
     ("smali_classes3/com/sec/android/app/myfiles/ui/settings/fragment/SettingAboutMyFiles.smali", "package:" + OLD, "Landroid/net/Uri;->parse", 1),
-    ("smali_classes3/com/sec/android/app/myfiles/presenter/providers/DeviceSearchAdvancedProvider.smali", "android.resource://" + OLD + "/", "Landroid/net/Uri;->parse", 1),
-    ("smali_classes3/sg/w1.smali", "android.resource://" + OLD + "/", "Landroid/net/Uri;->parse", 1),
+    ("smali_classes3/com/sec/android/app/myfiles/presenter/providers/DeviceSearchAdvancedProvider.smali", "android.resource://" + OLD + "/", None, 2),
+    ("smali_classes3/sg/w1.smali", "android.resource://" + OLD + "/", None, 2),
     ("smali_classes3/com/sec/android/app/myfiles/ui/draganddrop/FileListDragAndDrop.smali", OLD + ".permission.MOVE_TO_KNOX_BY_DND", "Landroid/content/Context;->registerReceiver", 1),
     ("smali_classes3/ll/h.smali", OLD + ".permission.MOVE_TO_KNOX_BY_DND", "Landroid/content/Context;->sendBroadcastAsUser", 1),
     ("smali_classes3/com/sec/android/app/myfiles/external/maintenancemode/MaintenanceModeReceiver.smali", OLD, "Landroid/content/Intent;->putExtra", 2),
@@ -84,11 +86,31 @@ KEEP = [
 ]
 
 CONST = re.compile(r'^(\s*const-string(?:/jumbo)?\s+[vp]\d+,\s+")(.*)("\s*)$')
+INVOKE = re.compile(r'^\s*invoke-\w+(?:/range)?\s+\{([^}]*)\},\s+(\S+?)->([\w<>]+)\(')
+MOVE = re.compile(r'^\s*move-object(?:/from16|/16)?\s+([vp]\d+),\s+([vp]\d+)\s*$')
+REDEF = re.compile(r'^\s*(?:const(?:-string(?:/jumbo)?|-wide)?|new-instance|move-result(?:-object|-wide)?|sget(?:-object)?|iget(?:-object)?)\s+(?:[vp]\d+(?:,\s*)?)+')
 CLASSARG = re.compile(r'const-string(?:/jumbo)?\s+[vp]\d+,\s+"(com\.sec\.android\.app\.myfiles\.[^"]*)"')
 
 
-def sites_in(path, old, anchor, window=8):
-    """(line index, literal line, class argument or None) for each matching site."""
+def regs(argstr):
+    argstr = argstr.strip()
+    if ".." in argstr:
+        a, b = [x.strip() for x in argstr.split("..")]
+        if a[0] != b[0]:
+            return {a, b}
+        return {a[0] + str(i) for i in range(int(a[1:]), int(b[1:]) + 1)}
+    return {x.strip() for x in argstr.split(",") if x.strip()}
+
+
+def sites_in(path, old, anchor, window=None):
+    """Every const-string site whose value is `old` and which feeds `anchor`.
+
+    The register is followed forward through the method instead of counting lines: a
+    fixed window is a guess, and a site that sits one line outside it is silently not
+    covered while the expected count still matches. Aliases made with move-object are
+    followed; the search stops when the register is written again, because at that point
+    the old value is dead.
+    """
     lines = open(path, encoding="utf-8", errors="surrogateescape").readlines()
     out = []
     for i, line in enumerate(lines):
@@ -98,20 +120,31 @@ def sites_in(path, old, anchor, window=8):
         value = m.group(2)
         if not (value == old or (old.endswith("/") and value.startswith(old))):
             continue
-        end = min(len(lines), i + window)
-        hit = None
-        for j in range(i + 1, end):
-            if anchor in lines[j]:
-                hit = j
-                break
-        if hit is None:
+        if anchor is None:
+            out.append((i, i, None))
             continue
-        cls = None
-        for j in range(i + 1, min(len(lines), hit + 3)):
-            c = CLASSARG.search(lines[j])
-            if c and c.group(1) != old:
-                cls = c.group(1)
-        out.append((i, hit, cls))
+        rm = re.search(r'const-string(?:/jumbo)?\s+([vp]\d+)', line)
+        reg = rm.group(1)
+        aliases = {reg}
+        for j in range(i + 1, len(lines)):
+            s = lines[j].strip()
+            mv = MOVE.match(s)
+            if mv and mv.group(2) in aliases:
+                aliases.add(mv.group(1))
+                continue
+            if REDEF.match(s) and any(r in aliases for r in REDEF.match(s).groups() if r):
+                break
+            iv = INVOKE.match(s)
+            if iv and (regs(iv.group(1)) & aliases):
+                if anchor in (iv.group(2) + "->" + iv.group(3)):
+                    cls = None
+                    for k in range(i + 1, j + 3):
+                        if k < len(lines):
+                            c = CLASSARG.search(lines[k])
+                            if c and c.group(1) != old:
+                                cls = c.group(1)
+                    out.append((i, j, cls))
+                break
     return out
 
 
@@ -163,6 +196,34 @@ def main():
                                 % (rel, expected, len(done)))
             else:
                 moved.append((rel, done))
+
+    # Nothing may carry the old package in an authority-shaped literal unless it is
+    # listed as deliberate. Class names, intent actions and Kotlin type names legitimately
+    # keep the old package and are not this shape, so they do not trip this.
+    import os as _os
+    shapes = (lambda v: v == OLD
+              or v.startswith("content://" + OLD)
+              or v.startswith("package:" + OLD)
+              or v.startswith("android.resource://" + OLD)
+              or v.startswith(OLD + ".permission."))
+    keep_files = {rel for rel, _o, _e, _w in KEEP}
+    stray = []
+    for top in ("smali", "smali_classes2", "smali_classes3"):
+        base = _os.path.join(args.tree, top)
+        for root, _d, files in _os.walk(base):
+            for f in files:
+                if not f.endswith(".smali"):
+                    continue
+                path = _os.path.join(root, f)
+                rel = _os.path.relpath(path, args.tree)
+                if rel in keep_files:
+                    continue
+                for i, line in enumerate(open(path, encoding="utf-8", errors="surrogateescape")):
+                    m = CONST.match(line.rstrip("\n"))
+                    if m and shapes(m.group(2)):
+                        stray.append("%s:%d %s" % (rel, i + 1, m.group(2)))
+    for x in stray:
+        problems.append("old package in an authority-shaped literal, not listed: %s" % x)
 
     for rel, old, expected, why in KEEP:
         path = os.path.join(args.tree, rel)

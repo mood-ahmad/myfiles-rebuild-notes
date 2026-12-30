@@ -12,6 +12,7 @@ Exit 0 when they agree, 1 when they do not.
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import struct
@@ -82,8 +83,13 @@ def main():
                          capture_output=True, text=True, check=True).stdout.strip()
     shallow = subprocess.run(["git", "-C", args.repo, "rev-parse", "--is-shallow-repository"],
                              capture_output=True, text=True).stdout.strip()
-    commits = int(subprocess.run(["git", "-C", args.repo, "rev-list", "--count", sha],
-                                 capture_output=True, text=True, check=True).stdout)
+    counted = subprocess.run(["git", "-C", args.repo, "rev-list", "--count", sha],
+                             capture_output=True, text=True)
+    if counted.returncode != 0:
+        print("REFUSE: %s is not a commit in %s, so there is nothing to check the APK "
+              "against" % (sha, args.repo), file=sys.stderr)
+        return 1
+    commits = int(counted.stdout)
     if shallow == "true":
         print("history     SHALLOW: this clone does not have the full history, so the commit "
               "count is not the real one. Run 'git fetch --unshallow' and try again.",
@@ -98,6 +104,23 @@ def main():
     print("versionCode %d (base %d + %d)" % (code, args.base_code, code - args.base_code))
     print("md5         %s" % md5)
     print("bytes       %d" % size)
+    info = None
+    try:
+        info = json.loads(zipfile.ZipFile(args.apk).read("build-info.json"))
+    except KeyError:
+        print("provenance  MISSING: the APK carries no build-info.json, so there is no "
+              "evidence of the commit it came from", file=sys.stderr)
+        return 1
+    print("provenance  %s (%s commits, versionCode %s)"
+          % (info.get("commit"), info.get("commits"), info.get("versionCode")))
+    if info.get("commit") != sha:
+        print("REFUSE: the APK was built from %s, not from the tagged commit %s"
+              % (info.get("commit"), sha), file=sys.stderr)
+        return 1
+    if info.get("versionCode") != code:
+        print("REFUSE: the manifest says versionCode %s and the provenance says %s"
+              % (code, info.get("versionCode")), file=sys.stderr)
+        return 1
     if code - args.base_code != commits:
         print("REFUSE: the APK was built from a commit with %d commits, not %d; "
               "rebuild at the tagged commit" % (code - args.base_code, commits),

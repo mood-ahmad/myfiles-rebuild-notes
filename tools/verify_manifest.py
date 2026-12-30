@@ -143,6 +143,11 @@ def main(argv=None):
                     if is_old(part):
                         bad.append("%s@%s = %r" % (elem, attr, value))
                 # The installer reads rawValue, not the typed value: both must agree.
+                if raw_idx != 0xFFFFFFFF and raw_idx >= len(strings):
+                    # Not the sentinel and not a string this file has: the attribute is
+                    # malformed, and skipping it would hide exactly the case this checks.
+                    bad.append("%s@%s: rawValue index %d is outside the string pool (%d strings)"
+                               % (elem, attr, raw_idx, len(strings)))
                 if raw_idx != 0xFFFFFFFF and raw_idx < len(strings):
                     raw_value = strings[raw_idx]
                     if raw_value != value:

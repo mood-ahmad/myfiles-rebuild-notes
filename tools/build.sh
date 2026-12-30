@@ -13,12 +13,13 @@
 # Nothing is taken from a hand-made file: every input is the original APK plus the
 # scripts and patches in this repository.
 #
-# Prerequisites: JDK 17, python3, Android build-tools with zipalign, apksigner and
-# dexdump.
+# Prerequisites: JDK 17, python3, and Android build-tools 35 or newer (zipalign must be
+# able to align native libraries to 16 KiB). BUILD_TOOLS unset means: use the newest
+# installed set that satisfies that.
 #
 # Usage:
 #   ./tools/build.sh
-#   BASE=/path/to/base.apk BUILD_TOOLS=/opt/build-tools/34.0.0 ./tools/build.sh
+#   BASE=/path/to/base.apk BUILD_TOOLS=/opt/build-tools/35.0.0 ./tools/build.sh
 #
 # Every path can be overridden by an environment variable; the defaults are below.
 set -euo pipefail
@@ -51,9 +52,6 @@ OUT=${OUT:-$WORK/filemanager.apk}
 BUILD_TOOLS=${BUILD_TOOLS:-}
 JAVA=${JAVA:-java}
 PYTHON=${PYTHON:-python3}
-# versionCode for this build. Unset means "one more than the value in version-code.txt",
-# which is written back, so every build installs over the previous one. Set VERSION_CODE
-# to pin an exact value.
 # versionCode: derived from the base APK's versionCode plus the number of commits, so it
 # changes with every commit, is identical for a clean clone of the same commit, and never
 # rewrites a tracked file. Set VERSION_CODE to pin an exact value (required if the derived
@@ -71,27 +69,40 @@ zipalign_can_align_16k() {
 }
 
 if [ -z "$BUILD_TOOLS" ]; then
-  candidates=""
-  # Standard SDK layouts, plus any directory named in BUILD_TOOLS_DIRS for a toolchain
-  # that lives somewhere else, plus wherever zipalign on PATH came from.
-  for root in ${ANDROID_SDK_ROOT:-} ${ANDROID_HOME:-} $HOME/Android/Sdk \
-              /opt/android-sdk /usr/local/lib/android/sdk $BUILD_TOOLS_DIRS; do
-    [ -n "$root" ] || continue
+  # Every expansion here is guarded and every path is read line by line: an SDK path may
+  # contain a space, and under set -u an unset optional variable is fatal.
+  roots=()
+  [ -n "${ANDROID_SDK_ROOT:-}" ] && roots+=("$ANDROID_SDK_ROOT")
+  [ -n "${ANDROID_HOME:-}" ] && roots+=("$ANDROID_HOME")
+  [ -n "${HOME:-}" ] && roots+=("$HOME/Android/Sdk")
+  roots+=("/opt/android-sdk" "/usr/local/lib/android/sdk")
+  if [ -n "${BUILD_TOOLS_DIRS:-}" ]; then
+    while IFS= read -r extra; do
+      [ -n "$extra" ] && roots+=("$extra")
+    done < <(printf '%s\n' "${BUILD_TOOLS_DIRS}" | tr ':' '\n')
+  fi
+
+  CANDIDATES=$(mktemp)
+  for root in ${roots[@]+"${roots[@]}"}; do
     for d in "$root"/build-tools/*/ "$root"/bt*/ "$root"/build-tools-*/; do
-      [ -x "$d/zipalign" ] && candidates="$candidates$d\n"
+      [ -x "$d/zipalign" ] && printf '%s\n' "$d" >> "$CANDIDATES"
     done
   done
   if command -v zipalign >/dev/null 2>&1; then
-    candidates="$candidates$(dirname "$(command -v zipalign)")/\n"
+    dirname "$(command -v zipalign)" >> "$CANDIDATES"
   fi
-  for d in $(printf "%b" "$candidates" | sort -rV); do
+
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
     have=1
     for t in zipalign apksigner dexdump aapt2; do
       [ -x "$d/$t" ] || have=0
     done
     [ "$have" = 1 ] || continue
     if zipalign_can_align_16k "$d"; then BUILD_TOOLS=${d%/}; break; fi
-  done
+  done < <(sort -rV "$CANDIDATES" 2>/dev/null || true)
+  rm -f "$CANDIDATES"
+
   [ -n "$BUILD_TOOLS" ] || die "no build-tools with a 16 KiB-capable zipalign (35 or newer) found; set BUILD_TOOLS"
 fi
 
@@ -270,6 +281,20 @@ with zipfile.ZipFile(out, 'w') as zout:
         zout.writestr(zi, data)
 PY
 
+# Provenance: the APK carries the commit it was built from, so a release can be checked
+# against the tag instead of against a number that two histories can share.
+BUILD_COMMIT=$(git -C "$ROOT" rev-parse HEAD)
+BUILD_COMMITS=$(git -C "$ROOT" rev-list --count HEAD)
+"$PYTHON" - "$WORK/unsigned.apk" "$NEW_PKG" "$VERSION_CODE" "$BUILD_COMMIT" "$BUILD_COMMITS" "$BASE_MD5" <<'PY'
+import json, sys, zipfile
+apk, pkg, code, commit, commits, base_md5 = sys.argv[1:7]
+info = {"package": pkg, "versionCode": int(code), "commit": commit,
+        "commits": int(commits), "base_md5": base_md5}
+with zipfile.ZipFile(apk, "a") as z:
+    z.writestr("build-info.json", json.dumps(info, sort_keys=True, indent=1) + "\n")
+print("   build-info: %s (%s commits, versionCode %s)" % (commit[:12], commits, code))
+PY
+
 # ------------------------------------------------------------- 7. align + sign
 echo "== 7/7 align and sign =="
 # -P 16 is the 16 KiB page size: with extractNativeLibs=false the loader maps the .so
@@ -277,14 +302,20 @@ echo "== 7/7 align and sign =="
 "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 # The passwords go through files, not argv: argv is readable from /proc by every
 # process of the same user while apksigner runs.
+# The passwords live in files, never on argv. The directory is 0700 and a trap removes
+# the files on any exit, including a failure or a Ctrl-C, so a failed build cannot leave
+# them behind.
+SECRETS=$(mktemp -d "$WORK/.secrets.XXXXXX")
+chmod 700 "$SECRETS"
+cleanup_secrets() { rm -rf "$SECRETS"; }
+trap cleanup_secrets EXIT INT TERM
 umask 077
-printf '%s' "$KS_PASS" > "$WORK/.kspass"
-printf '%s' "$KEY_PASS" > "$WORK/.keypass"
+printf '%s' "$KS_PASS" > "$SECRETS/kspass"
+printf '%s' "$KEY_PASS" > "$SECRETS/keypass"
 "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" \
-  --ks-pass "file:$WORK/.kspass" --ks-key-alias "$KEY_ALIAS" \
-  --key-pass "file:$WORK/.keypass" --v1-signing-enabled false \
+  --ks-pass "file:$SECRETS/kspass" --ks-key-alias "$KEY_ALIAS" \
+  --key-pass "file:$SECRETS/keypass" --v1-signing-enabled false \
   --out "$OUT" "$WORK/aligned.apk"
-rm -f "$WORK/.kspass" "$WORK/.keypass"
 if ! VERIFY_OUT=$("$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" 2>&1); then
   printf '%s\n' "$VERIFY_OUT" >&2
   die "apksigner verify failed"
