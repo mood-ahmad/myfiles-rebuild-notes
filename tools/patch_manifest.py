@@ -28,6 +28,7 @@ Usage:
 """
 
 import argparse
+import json
 import struct
 import sys
 import zipfile
@@ -235,6 +236,9 @@ def main(argv=None):
                    help="remove this activity element entirely (repeatable)")
     p.add_argument("--keep-test-activities", action="store_true",
                    help="do not remove the androidx.test invoker activities")
+    p.add_argument("--authority-map", default=None,
+                   help="write the provider authority renames as JSON, for "
+                        "patch_authorities.py")
     p.add_argument("--keep-launcher", default="com.sec.android.app.myfiles.ui.MainActivity",
                    help="the only activity allowed a LAUNCHER entry "
                         "(default: %(default)s)")
@@ -268,6 +272,7 @@ def main(argv=None):
     patches = []  # (offset, new_string_index)
     int_patches = []  # (offset, value)
     kept = []  # (element, attribute, value) that belongs to someone else
+    authority_pairs = []  # (old, new) for every provider authority renamed
     new_strings = []
     index_of = {}
 
@@ -312,6 +317,7 @@ def main(argv=None):
                           file=sys.stderr)
                     return 2
                 target = ";".join(renamed)
+                authority_pairs.extend(zip(parts, renamed))
             elif elem == "provider" and attr in ("readPermission", "writePermission"):
                 # The provider's own permission gates, which name our permissions.
                 target = rename(value)
@@ -356,6 +362,12 @@ def main(argv=None):
 
     with open(args.out, "wb") as f:
         f.write(out)
+
+    if args.authority_map:
+        with open(args.authority_map, "w") as f:
+            json.dump([list(x) for x in authority_pairs if x[0] != x[1]], f, indent=2)
+        print("authority map: %d renames -> %s"
+              % (len([x for x in authority_pairs if x[0] != x[1]]), args.authority_map))
 
     print("patches: %d (%d attributes, typed + raw), new strings: %d, delta: %d"
           % (len(patches) // 2, len(patches) // 2, len(new_strings), delta))

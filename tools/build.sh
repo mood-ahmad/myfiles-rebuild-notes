@@ -108,7 +108,7 @@ LOG=$WORK/apktool-build.log
 echo "== 1/7 patch AndroidManifest.xml =="
 "$PYTHON" "$ROOT/tools/patch_manifest.py" --src "$BASE" \
   --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG" \
-  --version-code "$VERSION_CODE"
+  --version-code "$VERSION_CODE" --authority-map "$WORK/authority-map.json"
 "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$WORK/AndroidManifest.xml" --old "$OLD_PKG"
 
 # ------------------------------------------------------------- 2. resources.arsc
@@ -139,6 +139,14 @@ echo "   apktool.yml minSdkVersion set to $DEX_API (dex header only)"
 # ------------------------------------------------------------- 4. patches
 echo "== 4/7 apply the smali patches =="
 "$ROOT/patches/apply.sh" "$TREE" "$PATCHES"
+
+# The manifest renamed this app's provider authorities; any code that builds a Uri
+# from one of them, or registers a UriMatcher under one, has to move with it.
+echo "   carrying the authority renames into the code"
+"$PYTHON" "$ROOT/tools/patch_authorities.py" --tree "$TREE" \
+  --map "$WORK/authority-map.json" --rewrite
+"$PYTHON" "$ROOT/tools/patch_authorities.py" --tree "$TREE" \
+  --map "$WORK/authority-map.json" --check
 
 # ------------------------------------------------------------- 5. dex
 echo "== 5/7 rebuild the dex =="
@@ -225,9 +233,9 @@ printf '%s\n' "$VERIFY_OUT" | sed -n '1,3p'
 echo "== verify the built APK =="
 "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$OUT" --old "$OLD_PKG" \
   --expect-launcher "$MAIN_ACTIVITY" | grep -vE "^  (activity|receiver|service|provider|meta-data|action|application|uses-permission)@"
-"$PYTHON" - "$BASE" "$OUT" "$TREE/build/apk" <<'PYEOF'
-import os, re, sys, zipfile
-base, out, dexdir = sys.argv[1:4]
+"$PYTHON" - "$BASE" "$OUT" "$TREE/build/apk" "$WORK/authority-map.json" <<'PYEOF'
+import json, os, re, sys, zipfile
+base, out, dexdir, map_path = sys.argv[1:5]
 nb = set(zipfile.ZipFile(base).namelist())
 zo = zipfile.ZipFile(out)
 no = set(zo.namelist())
@@ -253,15 +261,19 @@ if extra_dex:
 libs = len([n for n in no if n.startswith('lib/')])
 print("   contents: %d entries, %d dex, %d native libraries, SEC-INF absent, old signatures absent"
       % (len(no), len(dexes), libs))
+for old_auth, _new in [tuple(x) for x in json.load(open(map_path))]:
+    # A dex stores each string as its length, the MUTF-8 bytes, then a NUL, so this
+    # matches the whole string entry and not the same letters inside a package name.
+    needle = bytes([len(old_auth)]) + old_auth.encode() + b"\x00"
+    for d in dexes:
+        if needle in zo.read(d):
+            problems.append('%s still contains the renamed authority %s' % (d, old_auth))
 if problems:
     for p in problems:
         print("   FAIL: %s" % p)
     sys.exit(1)
-old_authority = b'com.sec.android.app.myfiles.FileProvider'
-for d in dexes:
-    if old_authority in zo.read(d):
-        problems.append('%s still contains the old FileProvider authority' % d)
-print("   OK: the APK carries exactly the rebuilt dex files and every native library")
+print("   OK: the APK carries exactly the rebuilt dex files and every native library, "
+      "and no authority the manifest renamed")
 PYEOF
 
 echo
