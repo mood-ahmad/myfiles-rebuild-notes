@@ -119,6 +119,25 @@ It refuses when `versionCode - 1560303000` does not equal the number of commits 
 tagged commit, which is the only signal that the file was built from something other
 than the commit the tag names. v0.2.4 shipped one commit early for exactly that reason;
 v0.2.5 onward are checked this way.
+The APK is signed with the v3 scheme only (`apksigner` reports v1 false, v2 false, v3
+true). That is deliberate and verified: every device that can install this APK has
+minSdk 36, so v3 covers all of them, and forcing `--v2-signing-enabled true` does not
+change what apksigner writes.
+
+## The tracked `tree/`
+
+`tree/` is a byte-for-byte decode of `base/myfiles-15.6.03.3.apk` made with this repo's
+own apktool, with no patches applied. Regenerate it with
+
+    java -jar tools/apktool.jar d -f base/myfiles-15.6.03.3.apk -o tree
+
+A fresh decode diffed against the tracked copy is empty. The only line that changes if
+you decode a copy of the same APK under a different filename is `apkFileName` in
+`apktool.yml`, which records the input filename.
+
+The build never reads `tree/`. It decodes the base APK into `build/tree` and applies the
+identity rewrite and the patches there, so `tree/` shows the base APK as it is: the old
+package name, the old provider authorities, and none of the patches.
 
 ## Reproducibility
 
