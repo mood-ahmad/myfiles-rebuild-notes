@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Rewrite the package identity inside a binary AndroidManifest.xml (AXML).
 
-Renames every app-owned name in the manifest: the package attribute, the provider
-authorities, provider readPermission/writePermission, permission declarations
-(<permission>, <permission-group>, <permission-tree>), <uses-permission> and
-<uses-permission-sdk-23> names, and the android:permission attribute on components.
-Component class names (android:name on activity/service/receiver/provider/application)
-are deliberately left alone: they are real class names inside the APK.
+What moves: the application's package attribute, the provider authorities, provider
+readPermission/writePermission, permission declarations (<permission>,
+<permission-group>, <permission-tree>), <uses-permission> and <uses-permission-sdk-23>
+names, and the android:permission attribute on components.
+
+What does not move, on purpose: component class names (android:name on
+activity/service/receiver/provider/application). The dex classes keep the names they were
+compiled with; only the application's package changes. In the patched manifest 60 of the 98
+components still start with com.sec.android.app.myfiles, and that is correct - rewriting
+them would point at classes that do not exist.
 
 Every string attribute it rewrites is normalised in *both* places a binary XML stores a
 string value:
