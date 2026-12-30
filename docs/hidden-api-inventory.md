@@ -126,6 +126,24 @@ The wrapper is reflective, so a typo in a lookup name or a signature string is a
 silent fallback. The build therefore checks every wrapped member's class name, method name and
 signature string against this inventory before it compiles: see `tools/check-hidden-api.py`.
 
+
+### The wrapper pattern, once
+
+`com/sec/android/app/myfiles/ui/compat/HiddenApiCompat` holds one static method per member and
+signature. Each looks the method up with `Class.getDeclaredMethod` using the **real** name, invokes
+it, and catches `Throwable`. The catch is the whole point: `NoSuchMethodError` and
+`NoSuchMethodException` are both `Throwable`, and so is anything the call itself throws.
+
+The fallback is not a swallowed call. Each wrapper says in its log line what the screen loses and
+why the screen still works, and the member's row above says the same thing in user terms. A wrapper
+whose fallback leaves an unusable screen does not belong here - that would be a silent loss dressed
+up as a fix.
+
+Reflection is used even where a direct call would work, because the call has to survive a device
+that does not have the member. The price is that a wrong name fails quietly at runtime rather than
+loudly at build time, which is why every wrapper name is copied from this inventory and the
+inventory is generated from the tree rather than from memory.
+
 ## Priority by reachability and failure mode
 
 Restriction status needs the device (see below); reachability does not. These are ordered by
@@ -133,7 +151,7 @@ how few taps away the call is and whether the failure is a crash or a degraded s
 
 | Priority | Member | Where it runs | If it is blocked |
 | --- | --- | --- | --- |
-| 1 | `Dialog.semSetAnchor` | every dialog the app opens (`DialogUtils`) | `NoSuchMethodError` when a dialog opens: most screens |
+| 1 | `Dialog.semSetAnchor` - **wrapped** | every dialog the app opens (`DialogUtils`, 7 sites) | was `NoSuchMethodError` when a dialog opened. Now `HiddenApiCompat.semSetAnchor` looks the method up by its real name inside a `catch (Throwable)` and, when it is missing, logs and leaves the dialog at its window position - the same thing a device without the method would show |
 | 2 | `ViewGroup$MarginLayoutParams.semSetMarginsRelative` | home and recent list adapters | crash while a list is laid out |
 | 3 | `TextView/Button.semSetButtonShapeEnabled` | sort bar, copy/move bar, home group, search results | crash while a list row is bound |
 | 4 | `UserHandle.semGetMyUserId` | `MyFilesProvider`, `SettingsIndexablesProvider` | provider throws for every caller, including our own picker |
