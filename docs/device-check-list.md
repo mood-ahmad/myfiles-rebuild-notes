@@ -55,6 +55,9 @@ touch targets too small (20/32/36dp), icons missing after the package rename.
 - [ ] Light and dark mode; Arabic (RTL) with arrows, alignment and motion direction.
 - [ ] Largest font size; display size 320/360/600/840dp if the phone allows.
 - [ ] Double-tap buttons quickly: no screen opening twice.
+- [ ] Rename a file to a name that already exists in the same folder. Expected: the field shows
+      "This file name is already in use." and nothing is renamed. The code path says so; this
+      confirms it on the device rather than assuming it.
 - [ ] Predictive back gesture: cancels cleanly without an extra animation.
 - [ ] Preview of a compressed file, an image, a PDF, and a corrupt file.
 
