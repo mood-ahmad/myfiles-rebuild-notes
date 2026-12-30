@@ -1,0 +1,28 @@
+--- a/smali_classes3/xm/l.smali
++++ b/smali_classes3/xm/l.smali
+@@ -2205,9 +2205,13 @@
+ 
+     const/4 v7, 0x0
+ 
++    :try_start_space2
+     invoke-virtual {v6, p1, p2, v7, v7}, Landroid/content/ContentResolver;->query(Landroid/net/Uri;[Ljava/lang/String;Landroid/os/Bundle;Landroid/os/CancellationSignal;)Landroid/database/Cursor;
+ 
+     move-result-object p1
++    :try_end_space2
++
++    .catch Ljava/lang/Exception; {:try_start_space2 .. :try_end_space2} :catch_space2
+ 
+     if-nez p1, :cond_4
+ 
+@@ -2329,6 +2333,11 @@
+     invoke-static {v1, p0}, Leh/a;->r(Ljava/lang/String;Ljava/lang/String;)V
+ 
+     return-wide v2
++
++    :catch_space2
++    const-wide/16 v2, -0x1
++
++    return-wide v2
+ .end method
+ 
+ .method public static t(ILandroid/content/Context;)J
