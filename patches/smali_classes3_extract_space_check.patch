@@ -1,0 +1,33 @@
+--- a/smali_classes3/sk/i.smali
++++ b/smali_classes3/sk/i.smali
+@@ -202,7 +202,7 @@
+ .end method
+ 
+ .method public c(Lsk/q;Landroid/os/Bundle;Lhk/a;)Lnl/k0;
+-    .locals 16
++    .locals 18
+ 
+     move-object/from16 v0, p0
+ 
+@@ -333,6 +333,21 @@
+ 
+     if-eqz v14, :cond_e
+ 
++    invoke-static {}, Lsn/a;->b()Z
++
++    move-result v16
++
++    if-eqz v16, :cond_space_ok
++
++    new-instance v16, Lch/f;
++
++    sget-object v17, Lch/a;->V:Lch/a;
++
++    invoke-direct/range {v16 .. v17}, Lch/c;-><init>(Lch/a;)V
++
++    throw v16
++
++    :cond_space_ok
+     sget v14, Lwg/a;->p2:I
+ 
+     const/16 v15, 0x19a
