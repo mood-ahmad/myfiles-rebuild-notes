@@ -125,10 +125,13 @@ It refuses when `versionCode - 1560303000` does not equal the number of commits 
 tagged commit, which is the only signal that the file was built from something other
 than the commit the tag names. v0.2.4 shipped one commit early for exactly that reason;
 v0.2.5 onward are checked this way.
-The APK is signed with the v3 scheme only (`apksigner` reports v1 false, v2 false, v3
-true). That is deliberate and verified: every device that can install this APK has
-minSdk 36, so v3 covers all of them, and forcing `--v2-signing-enabled true` does not
-change what apksigner writes.
+The APK carries both the v2 and the v3 signature blocks (1370 bytes each on v0.2.7,
+one signer certificate), and `apksigner` reports "Verified using v2 scheme: false"
+because it verifies with the strongest scheme present, where v3 supersedes v2, not
+because the v2 block is missing. `build.sh` disables only v1, so v2 and v3 are both on
+by default, which is fine: every device that can install this APK has minSdk 36, and
+both blocks present is not a weakness. `check-release.py` prints the blocks it finds and
+refuses an APK with no v3 block.
 
 ## The tracked `tree/`
 
