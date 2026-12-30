@@ -351,6 +351,22 @@ and `UiViManager`, gated by `animationsEnabled`, which reads the three `Settings
 animation scales.
 
 
+## Two rules about patches
+
+`patches/apply.sh` dry-runs **every** patch against the untouched tree before applying any of them.
+So a patch cannot edit a file that another patch creates: the dry run cannot find it, prints "can't
+find file to patch", and the build stops. If two changes touch the same new file, they go in one
+patch - that is why the hidden-API wrappers are a single file rather than one per member.
+
+The tree is decoded from the base APK before every build, which means a class added by a patch
+exists only in that build's tree. A call site added by one patch and the class added by another can
+therefore drift apart with nothing to notice: dex assembly does not resolve cross references, so the
+build stays green and the APK dies with `NoClassDefFoundError` on the first screen that reaches the
+call. `tools/check_class_refs.py` closes that: after the patches apply, every reference to a class
+in this app's own namespace must have a smali file in the tree, or the build refuses. It compares
+against what the base APK already references and lacks (five classes, R8 metadata pointing at
+removed types), so it only fires for something a patch introduced.
+
 ## What this build cannot change
 
 The build repacks the original APK and replaces exactly three things in it: `classes*.dex`

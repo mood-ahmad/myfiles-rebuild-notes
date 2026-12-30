@@ -213,8 +213,20 @@ fi
 echo "   apktool.yml minSdkVersion set to $DEX_API (dex header only)"
 
 # ------------------------------------------------------------- 4. patches
+# What the base APK itself already references but does not contain: R8 leaves metadata pointing at
+# removed types, and the app ships that way. Recording it here means the check after the patches
+# only fires for a class a patch introduced.
+"$PYTHON" "$ROOT/tools/check_class_refs.py" --tree "$TREE" --record "$WORK/known-missing.txt"
+
 echo "== 4/7 apply the smali patches =="
 "$ROOT/patches/apply.sh" "$TREE" "$PATCHES"
+
+# A patch can add a call site for a class another patch was supposed to add. The tree is decoded
+# fresh every build, so the two drift apart silently: dex assembly does not resolve cross
+# references, the build stays green, and the APK dies with NoClassDefFoundError on the first screen
+# that reaches the call. This refuses that build instead.
+"$PYTHON" "$ROOT/tools/check_class_refs.py" --tree "$TREE" --baseline "$WORK/known-missing.txt" \
+  || die "a patch references a class that is not in the tree (see above)"
 
 # The manifest renamed this app's provider authorities; any code that builds a Uri
 # from one of them, or registers a UriMatcher under one, has to move with it.
