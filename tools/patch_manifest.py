@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Rewrite the package identity inside a binary AndroidManifest.xml (AXML).
 
-Renames the package attribute, the provider authorities and the declared permission
-names. Every string attribute it rewrites is normalised in *both* places a binary XML
+Renames every app-owned name in the manifest: the package attribute, the provider
+authorities, provider readPermission/writePermission, permission declarations
+(<permission>, <permission-group>, <permission-tree>), <uses-permission> and
+<uses-permission-sdk-23> names, and the android:permission attribute on components.
+Component class names (android:name on activity/service/receiver/provider/application)
+are deliberately left alone: they are real class names inside the APK. Every string attribute it rewrites is normalised in *both* places a binary XML
 stores a string value:
 
   * the typed value (``data``), which is a string-pool index, and
@@ -41,6 +45,14 @@ DEFAULT_AUTH_MAP = {
     "com.samsung.android.sdk.ocr.resourcemanager":
         "com.samsung.android.sdk.ocr.resourcemanagex",
 }
+
+# Elements whose android:name is a permission name we own.
+PERMISSION_ELEMENTS = {
+    "permission", "permission-group", "permission-tree",
+    "uses-permission", "uses-permission-sdk-23",
+}
+# Components whose android:permission attribute names a permission.
+COMPONENT_ELEMENTS = {"activity", "service", "receiver", "provider"}
 
 ATTR_RAW = 8    # offset of rawValue inside a ResXMLTree_attribute
 ATTR_DATA = 16  # offset of the typed data value
@@ -116,7 +128,15 @@ def main(argv=None):
                 renamed = [rename(x) for x in parts]
                 if all(renamed):
                     target = ";".join(renamed)
-            elif elem == "permission" and attr == "name":
+            elif elem == "provider" and attr in ("readPermission", "writePermission"):
+                # The provider's own permission gates, which name our permissions.
+                target = rename(value)
+            elif elem in PERMISSION_ELEMENTS and attr == "name":
+                # <permission>, <permission-group>, <permission-tree>,
+                # <uses-permission>, <uses-permission-sdk-23>
+                target = rename(value)
+            elif elem in COMPONENT_ELEMENTS and attr == "permission":
+                # android:permission on an activity/service/receiver/provider
                 target = rename(value)
             if target:
                 idx = add(target)

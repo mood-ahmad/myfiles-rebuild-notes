@@ -31,10 +31,13 @@ APKTOOL=${APKTOOL:-$ROOT/tools/apktool.jar}
 OLD_PKG=${OLD_PKG:-com.sec.android.app.myfiles}
 NEW_PKG=${NEW_PKG:-com.moodahmad.filez.manager}
 PATCHES=${PATCHES:-$ROOT/patches}
-KS=${KEYSTORE:-$ROOT/keystore/filemanager-debug.keystore}
-KS_PASS=${KS_PASS:-android}
-KEY_ALIAS=${KEY_ALIAS:-dbg}
-KEY_PASS=${KEY_PASS:-android}
+# The signing keystore is deliberately NOT in this repository: it holds the key the
+# installed package is signed with, and publishing it would let anyone sign updates.
+# Pass all four; there are no defaults.
+KEYSTORE=${KEYSTORE:-}
+KS_PASS=${KS_PASS:-}
+KEY_ALIAS=${KEY_ALIAS:-}
+KEY_PASS=${KEY_PASS:-}
 WORK=${WORK:-$ROOT/build}
 TREE=${TREE:-$WORK/tree}
 OUT=${OUT:-$WORK/filemanager.apk}
@@ -47,7 +50,11 @@ die() { echo "error: $*" >&2; exit 1; }
 # ---------------------------------------------------------------- preconditions
 [ -f "$BASE" ] || die "base APK not found: $BASE (set BASE)"
 [ -f "$APKTOOL" ] || die "apktool not found: $APKTOOL (set APKTOOL)"
-[ -f "$KS" ] || die "keystore not found: $KS (set KEYSTORE)"
+[ -n "$KEYSTORE" ] || die "set KEYSTORE to your signing keystore (it is not in the repo; see README)"
+[ -f "$KEYSTORE" ] || die "keystore not found: $KEYSTORE"
+[ -n "$KS_PASS" ] || die "set KS_PASS to the keystore store password"
+[ -n "$KEY_ALIAS" ] || die "set KEY_ALIAS to the key alias inside the keystore"
+[ -n "$KEY_PASS" ] || die "set KEY_PASS to the key password"
 [ -d "$PATCHES" ] || die "patch directory not found: $PATCHES"
 command -v "$PYTHON" >/dev/null || die "python3 not found"
 command -v patch >/dev/null || die "patch not found"
@@ -67,6 +74,7 @@ LOG=$WORK/apktool-build.log
 echo "== 1/7 patch AndroidManifest.xml =="
 "$PYTHON" "$ROOT/tools/patch_manifest.py" --src "$BASE" \
   --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG"
+"$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$WORK/AndroidManifest.xml" --old "$OLD_PKG"
 
 # ------------------------------------------------------------- 2. resources.arsc
 echo "== 2/7 patch resources.arsc =="
@@ -168,7 +176,7 @@ PY
 # ------------------------------------------------------------- 7. align + sign
 echo "== 7/7 align and sign =="
 "$BUILD_TOOLS/zipalign" -p -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
-"$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
+"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" \
   --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
   --out "$OUT" "$WORK/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | head -3
