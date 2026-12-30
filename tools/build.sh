@@ -121,6 +121,11 @@ ACTUAL_MD5=$(md5sum "$BASE" | cut -d' ' -f1)
 [ -n "$KEY_ALIAS" ] || die "set KEY_ALIAS to the key alias inside the keystore"
 [ -n "$KEY_PASS" ] || die "set KEY_PASS to the key password"
 [ -d "$PATCHES" ] || die "patch directory not found: $PATCHES"
+# Provenance is written into the APK, so the source has to be a checkout with a commit.
+# Checked here rather than at step 6, so a tarball fails immediately instead of after the
+# decode and the repack.
+[ -d "$ROOT/.git" ] || die "$ROOT is not a git checkout; the build records the commit it came from in the APK"
+git -C "$ROOT" rev-parse HEAD >/dev/null 2>&1 || die "$ROOT has no commit (git rev-parse HEAD failed)"
 for t in zipalign apksigner dexdump aapt2; do
   [ -x "$BUILD_TOOLS/$t" ] || die "$t not found in $BUILD_TOOLS (set BUILD_TOOLS)"
 done

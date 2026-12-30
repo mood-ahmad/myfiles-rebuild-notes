@@ -183,6 +183,14 @@ reported and what was done about it. Each row was re-checked against the code at
 it was closed, but the table is a history, not a live claim. Where a row says "fixed",
 the fix is in the tree; where it says "by decision", the decision is Mohamad's.
 
+### Releases before v0.2.6 cannot be provenance-checked
+
+`tools/check-release.py` refuses an APK that carries no `build-info.json`. Builds before
+`5e0a50b4` do not carry one, so the check refuses v0.2.2 through v0.2.5. That is an
+unverifiable artifact, not a broken one: the refusal means "there is no evidence here",
+not "this file is bad". Rebuild at the commit you mean to release and the check has
+something to verify.
+
 ## Reproducibility
 
 `patch_arsc.py` reproduces the resource table that was fixed by hand, byte for byte:

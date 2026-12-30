@@ -108,8 +108,10 @@ def main():
     try:
         info = json.loads(zipfile.ZipFile(args.apk).read("build-info.json"))
     except KeyError:
-        print("provenance  MISSING: the APK carries no build-info.json, so there is no "
-              "evidence of the commit it came from", file=sys.stderr)
+        print("provenance  MISSING: this APK carries no build-info.json, so there is no "
+              "evidence of the commit it came from. Builds before 5e0a50b4 do not carry "
+              "it: that is an unverifiable artifact, not a bad one. Rebuild at the commit "
+              "you mean to release.", file=sys.stderr)
         return 1
     print("provenance  %s (%s commits, versionCode %s)"
           % (info.get("commit"), info.get("commits"), info.get("versionCode")))

@@ -67,6 +67,17 @@ MUST = [
     ("smali_classes3/com/sec/android/app/myfiles/external/maintenancemode/MaintenanceModeReceiver.smali", OLD, "Landroid/content/Intent;->putExtra", 2),
 ]
 
+# Storage paths that name the old package. Under scoped storage our package cannot read
+# /Android/data/<someone else's package>/ at all, so a temp-download, compress or cache
+# path built from the old name is dead on arrival. These are exact literals, not
+# authorities, so they get their own list.
+PATHS = [
+    ("smali_classes3/xm/k0.smali", "/Android/data/" + OLD + "/cache/tempDownload", 1),
+    ("smali_classes3/xm/k0.smali", "/Android/data/" + OLD + "/cache/tempDownload/compress", 1),
+    ("smali_classes3/xm/l0.smali", "/Android/data/" + OLD, 1),
+    ("smali_classes3/oh/a.smali", "/Android/data/" + OLD + "/cache", 1),
+]
+
 # (file, literal that must stay, how many, why)
 KEEP = [
     ("smali_classes3/am/e.smali", OLD, 1,
@@ -89,7 +100,7 @@ KEEP = [
 CONST = re.compile(r'^(\s*const-string(?:/jumbo)?\s+[vp]\d+,\s+")(.*)("\s*)$')
 INVOKE = re.compile(r'^\s*invoke-\w+(?:/range)?\s+\{([^}]*)\},\s+(\S+?)->([\w<>]+)\(')
 MOVE = re.compile(r'^\s*move-object(?:/from16|/16)?\s+([vp]\d+),\s+([vp]\d+)\s*$')
-REDEF = re.compile(r'^\s*(?:const(?:-string(?:/jumbo)?|-wide)?|new-instance|move-result(?:-object|-wide)?|sget(?:-object)?|iget(?:-object)?)\s+(?:[vp]\d+(?:,\s*)?)+')
+REDEF = re.compile(r'^\s*(?:const(?:-string(?:/jumbo)?|/4|/16|/high16|/wide(?:/16|/32)?)?|new-instance|move-result(?:-object|-wide)?|sget(?:-object)?|iget(?:-object)?)\s+([vp]\d+)')
 CLASSARG = re.compile(r'const-string(?:/jumbo)?\s+[vp]\d+,\s+"(com\.sec\.android\.app\.myfiles\.[^"]*)"')
 
 
@@ -133,7 +144,8 @@ def sites_in(path, old, anchor, window=None):
             if mv and mv.group(2) in aliases:
                 aliases.add(mv.group(1))
                 continue
-            if REDEF.match(s) and any(r in aliases for r in REDEF.match(s).groups() if r):
+            rd = REDEF.match(s)
+            if rd and rd.group(1) in aliases:
                 break
             iv = INVOKE.match(s)
             if iv and (regs(iv.group(1)) & aliases):
@@ -145,7 +157,8 @@ def sites_in(path, old, anchor, window=None):
                             if c and c.group(1) != old:
                                 cls = c.group(1)
                     out.append((i, j, cls))
-                break
+                    break
+                continue  # a different call uses the register; the value is still live
     return out
 
 
@@ -217,10 +230,12 @@ def main():
               or v.startswith("content://" + OLD)
               or v.startswith("package:" + OLD)
               or v.startswith("android.resource://" + OLD)
-              or v.startswith(OLD + ".permission."))
+              or v.startswith(OLD + ".permission.")
+              or v.startswith("/Android/data/" + OLD)
+              or v.startswith("/Android/.Trash/" + OLD))
     keep_files = {rel for rel, _o, _e, _w in KEEP}
     stray = []
-    for top in ("smali", "smali_classes2", "smali_classes3"):
+    for top in (("smali", "smali_classes2", "smali_classes3") if args.check else ()):
         base = _os.path.join(args.tree, top)
         for root, _d, files in _os.walk(base):
             for f in files:
@@ -236,6 +251,40 @@ def main():
                         stray.append("%s:%d %s" % (rel, i + 1, m.group(2)))
     for x in stray:
         problems.append("old package in an authority-shaped literal, not listed: %s" % x)
+
+    for rel, literal, expected in PATHS:
+        literal = literal.replace(_DEFAULT_OLD, OLD)
+        want = literal.replace(OLD, NEW)
+        path = os.path.join(args.tree, rel)
+        if not os.path.exists(path):
+            problems.append("%s is missing" % rel)
+            continue
+        lines = open(path, encoding="utf-8", errors="surrogateescape").readlines()
+        if args.rewrite:
+            n = 0
+            for i, line in enumerate(lines):
+                m = CONST.match(line.rstrip("\n"))
+                if m and m.group(2) == literal:
+                    lines[i] = m.group(1) + want + m.group(3) + "\n"
+                    n += 1
+            if n != expected:
+                problems.append("%s: expected %d path literal(s) %r, found %d"
+                                % (rel, expected, literal, n))
+            else:
+                with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+                    f.writelines(lines)
+                print("  %s  %s -> %s" % (rel.split("/")[-1], literal, want))
+        else:
+            left = sum(1 for line in lines
+                       if (CONST.match(line.rstrip("\n")) or [None, None, None])[2] == literal)
+            done = sum(1 for line in lines
+                       if (CONST.match(line.rstrip("\n")) or [None, None, None])[2] == want)
+            if left:
+                problems.append("%s: %d path literal(s) still name the old package: %s"
+                                % (rel, left, literal))
+            if done != expected:
+                problems.append("%s: expected %d moved path literal(s), found %d"
+                                % (rel, expected, done))
 
     for rel, old, expected, why in KEEP:
         old = fix(old)
