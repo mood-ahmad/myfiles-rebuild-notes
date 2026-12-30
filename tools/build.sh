@@ -146,6 +146,12 @@ echo "   carrying the authority renames into the code"
 "$PYTHON" "$ROOT/tools/patch_authorities.py" --tree "$TREE" \
   --map "$WORK/authority-map.json" --rewrite
 
+# And the package name itself: a ComponentName, setClassName, setPackage or a
+# "package:" Uri that still spells the old package resolves to Samsung's app or to
+# nothing. Only the sites listed in the tool move; the deliberate references stay.
+echo "   pointing the app's package references at the new package"
+"$PYTHON" "$ROOT/tools/patch_package_refs.py" --tree "$TREE" --rewrite
+
 # ------------------------------------------------------------- 5. dex
 echo "== 5/7 rebuild the dex =="
 rm -rf "$TREE/build"
@@ -238,6 +244,7 @@ PROBLEMS=$WORK/verify-problems.txt
 #    and the launcher entry.
 MANIFEST_REPORT=$WORK/verify-manifest.txt
 if ! "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$OUT" --old "$OLD_PKG" \
+       --new "$NEW_PKG" \
        --expect-launcher "$MAIN_ACTIVITY" > "$MANIFEST_REPORT" 2>&1; then
   echo "the manifest did not pass verify_manifest.py (see above)" >> "$PROBLEMS"
 fi
@@ -295,6 +302,17 @@ if ! "$PYTHON" "$ROOT/tools/patch_authorities.py" --tree "$TREE" \
   echo "the decoded tree still uses an authority the manifest renamed" >> "$PROBLEMS"
 fi
 grep -E "^OK:" "$TREE_REPORT" || true
+
+# 4. the package references: every site that must move has moved, every site that
+#    deliberately names Samsung's app has not, and every component a moved site
+#    names is declared in this manifest.
+REFS_REPORT=$WORK/verify-package-refs.txt
+if ! "$PYTHON" "$ROOT/tools/patch_package_refs.py" --tree "$TREE" \
+       --check --manifest "$WORK/AndroidManifest.xml" > "$REFS_REPORT" 2>&1; then
+  grep -E "^FAIL|^error" "$REFS_REPORT" | sed 's/^/   /' || true
+  echo "a package reference is in the wrong state" >> "$PROBLEMS"
+fi
+grep -E "^OK:" "$REFS_REPORT" || true
 
 # ---------------------------------------------------------------- the one gate
 # Nothing that can add a problem may run below this line.

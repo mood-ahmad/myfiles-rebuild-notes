@@ -112,13 +112,20 @@ never `tree/`.
 ## Reproducibility
 
 `patch_arsc.py` reproduces the resource table that was fixed by hand, byte for byte:
-md5 `2294cf0790b60e90114511285685bdf6`.
+md5 `2294cf0790b60e90114511285685bdf6`, identical to `resources/resources.arsc`.
 
-`patch_manifest.py` does **not** reproduce that first hand-patched manifest
-(`096c96820634955ca452b45813d10606`), and nothing here claims it does. On the base APK it
-produces `c7c21d9bc1cba40e7745bb530863dc7c` with `--version-code 1560303002` and
-`19bfcce33bcf299a4ec29f8d3b8a9cc0` without it. The differences are deliberate: 32
-attributes rewritten instead of the hand patch's 21, the three test activities removed,
+`resources/AndroidManifest.xml` is a byte-exact copy of the original manifest inside
+`base/myfiles-15.6.03.3.apk` (md5 `561a59429c6b2bfaae6d4e3096f18e28`, 108568 bytes).
+The hand-patched file that used to sit there was removed: it carried a mangled authority
+(`com.samsung.android.sdk.ocr.resourcemanagex`) left over from an experiment, and
+`patch_manifest.py` correctly refused to work on it. Take the reference from the base APK:
+
+    unzip -p base/myfiles-15.6.03.3.apk AndroidManifest.xml > /tmp/orig.xml
+
+`patch_manifest.py` does not reproduce any earlier hand-patched manifest and nothing here
+claims it does. On the original it produces `c7c21d9bc1bca40e7745bb530863dc7c` with
+`--version-code 1560303002` and `19bfcce33bcf299a4ec29f8d3b8a9cc0` without it: 32
+attributes rewritten instead of a hand patch's 21, the three test activities removed,
 stray LAUNCHER entries stripped, and a versionCode written.
 
 The two package names do **not** have to be the same length for the manifest: the builder
@@ -264,6 +271,24 @@ requirements, the manifest length rule, the versionCode rule and the repository'
 state all now say what the code does.
 
 ## Known limitations
+
+### The Samsung search schema stays under Samsung's name
+
+`assets/files_recent` and `assets/files_cloud` declare their AppSearch schema as
+`com.sec.android.app.myfiles.files_recent` and `...files_cloud`, and the code composes
+the same name at runtime: `am/h.smali` concatenates the literal
+`"com.sec.android.app.myfiles."` with `"files_recent"` or `"files_cloud"`, and
+`uh/c.smali` / `uh/f.smali` carry the full URI. All three sides agree, so index creation
+works.
+
+What that means: our index sits in Samsung's schema namespace. On a phone that also has
+Samsung's My Files installed, both apps use the same schema name at the same provider
+(`com.samsung.android.scs.ai.search`).
+
+Moving it is deliberate work, not an oversight: four code sites and four assets have to
+move together, and whether Samsung's SCS provider accepts a schema name that is not the
+caller's Samsung package can only be answered on a device. It was considered and
+deferred until it can be verified on hardware.
 
 - The `isMainUser` / Samsung-API stubs change behaviour on Samsung-only paths and need
   per-screen testing.

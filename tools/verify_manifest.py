@@ -94,6 +94,8 @@ def launcher_filters(data, pool):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--src", required=True, help="patched binary manifest (or an APK)")
+    p.add_argument("--new", default="com.moodahmad.filez.manager",
+                   help="the package name the manifest must carry")
     p.add_argument("--old", default="com.sec.android.app.myfiles")
     p.add_argument("--expect-launcher", default=None, metavar="CLASS",
                    help="assert exactly one LAUNCHER intent-filter, owned by CLASS, "
@@ -130,6 +132,10 @@ def main(argv=None):
                 or (elem in PERMISSION_ELEMENTS and attr == "name")
                 or (elem in COMPONENT_ELEMENTS and attr == "permission")
             )
+            if elem == "manifest" and attr == "package" and value != args.new:
+                # A misspelled package installs as a different app. Check the value,
+                # not only that it is no longer the old one.
+                bad.append("manifest@package = %r, expected %r" % (value, args.new))
             if target:
                 checked += 1
                 parts = [x.strip() for x in value.split(";")]
