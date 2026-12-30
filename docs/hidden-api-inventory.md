@@ -1,0 +1,96 @@
+# Hidden and Samsung-private API calls
+
+Every call this app makes into a class that is **not** in the APK, filtered to the two kinds that
+can fail on a device the app was not built for:
+
+- **hidden framework**: a method on an `android.*` class whose name starts with `sem`/`Sem`.
+  Non-SDK interface restrictions apply to this app exactly as to any third-party app: with
+  targetSdk 37, a member on the platform's blocked list throws `NoSuchMethodError` at the call
+  site, one on the warned list logs and still runs. Which list a member is on is a property of
+  the device's platform, not of this repository, so the status column says what to check rather
+  than guessing.
+- **Samsung platform class**: a `com.samsung.*` or `com.sec.*` class that is not bundled in the
+  APK. Present on Samsung devices, absent elsewhere; a missing class is `NoClassDefFoundError`.
+
+How this list was produced: every `.class` descriptor defined in the three smali roots is the
+set of classes the APK ships; every `invoke-*` in `com/sec/android/app/myfiles/**` whose target
+is outside that set is an external call, and the two filters above pick the risky ones.
+
+## Hidden framework APIs (21)
+
+| Member | Signature | Sites | Files |
+| --- | --- | --- | --- |
+| `android.app.Activity.semOverridePendingTransition` | `(II)V` | 1 | `BixbyActivity$showNetWorkSettingDialog$1.smali` |
+| `android.app.Dialog.semSetAnchor` | `(Landroid/view/View;)V` | 1 | `DialogUtils$setDialogAnchorView$1.smali` |
+| `android.app.Dialog.semSetAnchor` | `(II)V` | 5 | `DialogUtils.smali` |
+| `android.app.Dialog.semSetAnchor` | `(Landroid/view/View;I)V` | 1 | `DialogUtils.smali` |
+| `android.content.pm.PackageManager.semGetApplicationIconForIconTray` | `(Landroid/content/pm/ApplicationInfo;I)Landroid/graphics/drawable/Drawable;` | 3 | `FreeUpSpaceListItemAdapter.smali`, `ManageStorageOtherAppListAdapter.smali`, `ManageStorageSubListInterface.smali` |
+| `android.content.res.Configuration.semIsPopOver` | `()Z` | 6 | `NetworkStorageManageActivity.smali`, `SettingAboutMyFiles.smali`, `SettingHome.smali`, `LayoutUtils.smali`, `ScreenUtils.smali` |
+| `android.os.UserHandle.semGetMyUserId` | `()I` | 2 | `MyFilesProvider.smali`, `SettingsIndexablesProvider.smali` |
+| `android.text.TextUtils.semGetPrefixCharForSpan` | `(Landroid/text/TextPaint;Ljava/lang/CharSequence;[C)[C` | 1 | `SpannableTextView.smali` |
+| `android.view.View.semGetHoverPopup` | `(Z)Lcom/samsung/android/widget/SemHoverPopupWindow;` | 1 | `AirViewImp.smali` |
+| `android.view.View.semRequestAccessibilityFocus` | `()Z` | 2 | `SourceFilterLayout.smali`, `AccessibilityUtils.smali` |
+| `android.view.View.semSetBlurInfo` | `(Landroid/view/SemBlurInfo;)V` | 1 | `AbsDialogStyleActivity.smali` |
+| `android.view.View.semSetHoverPopupType` | `(I)V` | 2 | `AirViewImp.smali`, `AirViewListenerHelper.smali` |
+| `android.view.View.semUpdateClipData` | `(Landroid/content/ClipData;)Z` | 1 | `DragHelper.smali` |
+| `android.view.ViewGroup$MarginLayoutParams.semSetMarginsRelative` | `(IIII)V` | 2 | `HomeCategoryAdapter.smali`, `RecentAdapter.smali` |
+| `android.view.accessibility.AccessibilityManager.semIsScreenReaderEnabled` | `()Z` | 1 | `AccessibilityUtils.smali` |
+| `android.view.inputmethod.InputMethodManager.semForceHideSoftInput` | `()Z` | 2 | `SearchUtils.smali`, `AskInputDialog.smali` |
+| `android.widget.Button.semClearAccessibilityFocus` | `()V` | 1 | `SettingAboutMyFiles.smali` |
+| `android.widget.Button.semSetButtonShapeEnabled` | `(Z)V` | 3 | `PreviewCompressedActivity.smali`, `ManageStorageSubList.smali` |
+| `android.widget.EditText.semRequestAccessibilityFocus` | `()Z` | 2 | `MyFilesSearchView.smali`, `SearchCurrentFolderChipDelegator.smali` |
+| `android.widget.ImageView.semSetHoverPopupType` | `(I)V` | 3 | `FileListAdapterItemHelper.smali`, `AirViewListenerHelper.smali` |
+| `android.widget.TextView.semSetButtonShapeEnabled` | `(Z)V` | 5 | `CopyMoveBottomViewManager.smali`, `HomeGroupAdapter.smali`, `FileListItemSearchRecent.smali`, `SortByItemLayout.smali` |
+
+## Samsung platform classes not bundled in the APK (10)
+
+| Class | Member | Signature | Sites | Files |
+| --- | --- | --- | --- | --- |
+| `com.samsung.android.widget.SemHoverPopupWindow` | `dismiss` | `()V` | 1 | `AirViewImp.smali` |
+| `com.samsung.android.widget.SemHoverPopupWindow` | `setContent` | `(Landroid/view/View;)V` | 1 | `AirViewImp.smali` |
+| `com.samsung.android.widget.SemHoverPopupWindow` | `setGravity` | `(I)V` | 1 | `AirViewImp.smali` |
+| `com.samsung.android.widget.SemHoverPopupWindow` | `setHoverDetectTime` | `(I)V` | 1 | `AirViewImp.smali` |
+| `com.samsung.android.widget.SemHoverPopupWindow` | `setOnSetContentViewListener` | `(Lcom/samsung/android/widget/SemHoverPopupWindow$OnSetContentViewListener;)V` | 1 | `AirViewImp.smali` |
+| `com.samsung.android.widget.SemHoverPopupWindow` | `setTouchable` | `(Z)V` | 1 | `AirViewImp.smali` |
+| `com.samsung.android.widget.SemTipPopup` | `setExpanded` | `(Z)V` | 1 | `BubbleTipHelper.smali` |
+| `com.samsung.android.widget.SemTipPopup` | `setMessage` | `(Ljava/lang/CharSequence;)V` | 1 | `BubbleTipHelper.smali` |
+| `com.samsung.android.widget.SemTipPopup` | `setTargetPosition` | `(II)V` | 1 | `BubbleTipHelper.smali` |
+| `com.samsung.android.widget.SemTipPopup` | `show` | `(I)V` | 1 | `BubbleTipHelper.smali` |
+
+
+## Priority by reachability and failure mode
+
+Restriction status needs the device (see below); reachability does not. These are ordered by
+how few taps away the call is and whether the failure is a crash or a degraded screen.
+
+| Priority | Member | Where it runs | If it is blocked |
+| --- | --- | --- | --- |
+| 1 | `Dialog.semSetAnchor` | every dialog the app opens (`DialogUtils`) | `NoSuchMethodError` when a dialog opens: most screens |
+| 2 | `ViewGroup$MarginLayoutParams.semSetMarginsRelative` | home and recent list adapters | crash while a list is laid out |
+| 3 | `TextView/Button.semSetButtonShapeEnabled` | sort bar, copy/move bar, home group, search results | crash while a list row is bound |
+| 4 | `UserHandle.semGetMyUserId` | `MyFilesProvider`, `SettingsIndexablesProvider` | provider throws for every caller, including our own picker |
+| 5 | `Configuration.semIsPopOver` | settings screens, layout helpers, network storage | screen fails to lay out |
+| 6 | `InputMethodManager.semForceHideSoftInput` | search, ask-input dialog | the keyboard stays up; degraded, not fatal |
+| 7 | `PackageManager.semGetApplicationIconForIconTray` | manage-storage lists | those lists lose their icons |
+| 8 | `View.semSetHoverPopupType`, `View.semGetHoverPopup` | AirView, hover popups | hover does nothing |
+| 9 | the accessibility and blur calls | accessibility helpers, dialog styling | accessibility focus and blur are lost |
+| 10 | the remaining single-site calls | one screen each | one screen degrades |
+
+## What to check on the device
+
+The restriction status is per device and per platform build. The authoritative answer comes
+from the device, not from here:
+
+    adb logcat -c && adb shell am start -n com.moodahmad.filez.manager/.ui.MainActivity
+    adb logcat | grep -i "Accessing hidden"
+
+Every blocked call appears there as `Accessing hidden method ... (blocked,core-platform-api)`
+or `(greylist, reflection)`. A line that never appears is a call that did not happen on that
+screen. That log, not this table, decides which of these need a fallback.
+
+## Policy
+
+None of these is changed in this batch. The ones on a user-reachable path with a crash as the
+failure mode are the priority; the rest are recorded so the next person sees the exposure
+instead of rediscovering it.
+
