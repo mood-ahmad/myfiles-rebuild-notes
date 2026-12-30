@@ -101,6 +101,14 @@ lower it below what is installed on the phone, and the update is then refused wi
 obvious reason. Before the next build after a rewrite, compare the derived number with the
 installed one and set `VERSION_CODE` explicitly if it is not higher.
 
+## Verifying a change: grep the right tree
+
+The identity rewrite happens on the **decoded** tree during the build, not on anything
+committed. The tracked `tree/` directory, if it is present, still holds the old package
+name and the old provider authorities, so a grep against it reports a conflict that does
+not exist. Grep the decoded tree the build produces (`build/tree`), or the built APK,
+never `tree/`.
+
 ## Reproducibility
 
 `patch_arsc.py` reproduces the resource table that was fixed by hand, byte for byte:

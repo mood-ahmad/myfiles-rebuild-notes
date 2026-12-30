@@ -145,8 +145,6 @@ echo "== 4/7 apply the smali patches =="
 echo "   carrying the authority renames into the code"
 "$PYTHON" "$ROOT/tools/patch_authorities.py" --tree "$TREE" \
   --map "$WORK/authority-map.json" --rewrite
-"$PYTHON" "$ROOT/tools/patch_authorities.py" --tree "$TREE" \
-  --map "$WORK/authority-map.json" --check
 
 # ------------------------------------------------------------- 5. dex
 echo "== 5/7 rebuild the dex =="
@@ -231,11 +229,26 @@ fi
 printf '%s\n' "$VERIFY_OUT" | sed -n '1,3p'
 
 echo "== verify the built APK =="
-"$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$OUT" --old "$OLD_PKG" \
-  --expect-launcher "$MAIN_ACTIVITY" | grep -vE "^  (activity|receiver|service|provider|meta-data|action|application|uses-permission)@"
-"$PYTHON" - "$BASE" "$OUT" "$TREE/build/apk" "$WORK/authority-map.json" <<'PYEOF'
+# Every check below appends to one problem file and prints what it found. Nothing
+# after the gate may add a problem, so the gate is the last thing that can fail.
+PROBLEMS=$WORK/verify-problems.txt
+: > "$PROBLEMS"
+
+# 1. the manifest: every permission and provider attribute, both string forms,
+#    and the launcher entry.
+MANIFEST_REPORT=$WORK/verify-manifest.txt
+if ! "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$OUT" --old "$OLD_PKG" \
+       --expect-launcher "$MAIN_ACTIVITY" > "$MANIFEST_REPORT" 2>&1; then
+  echo "the manifest did not pass verify_manifest.py (see above)" >> "$PROBLEMS"
+fi
+grep -vE "^  (activity|receiver|service|provider|meta-data|action|application|uses-permission)@" \
+  "$MANIFEST_REPORT" || true
+
+# 2. the archive: no SEC-INF, no v1 signature files, every base native library
+#    present, exactly the rebuilt dex files, and no renamed authority left in a dex.
+"$PYTHON" - "$BASE" "$OUT" "$TREE/build/apk" "$WORK/authority-map.json" "$PROBLEMS" <<'PYEOF'
 import json, os, re, sys, zipfile
-base, out, dexdir, map_path = sys.argv[1:5]
+base, out, dexdir, map_path, problem_path = sys.argv[1:6]
 nb = set(zipfile.ZipFile(base).namelist())
 zo = zipfile.ZipFile(out)
 no = set(zo.namelist())
@@ -268,13 +281,31 @@ for old_auth, _new in [tuple(x) for x in json.load(open(map_path))]:
     for d in dexes:
         if needle in zo.read(d):
             problems.append('%s still contains the renamed authority %s' % (d, old_auth))
-if problems:
+with open(problem_path, 'a') as f:
     for p in problems:
-        print("   FAIL: %s" % p)
-    sys.exit(1)
-print("   OK: the APK carries exactly the rebuilt dex files and every native library, "
-      "and no authority the manifest renamed")
+        f.write(p + "\n")
 PYEOF
+
+# 3. the decoded tree that produced the dex: no renamed authority may survive as a
+#    string there either, which catches the case before it reaches a dex.
+TREE_REPORT=$WORK/verify-authorities.txt
+if ! "$PYTHON" "$ROOT/tools/patch_authorities.py" --tree "$TREE" \
+       --map "$WORK/authority-map.json" --check > "$TREE_REPORT" 2>&1; then
+  grep -vE "^OK:" "$TREE_REPORT" | sed 's/^/   /' || true
+  echo "the decoded tree still uses an authority the manifest renamed" >> "$PROBLEMS"
+fi
+grep -E "^OK:" "$TREE_REPORT" || true
+
+# ---------------------------------------------------------------- the one gate
+# Nothing that can add a problem may run below this line.
+if [ -s "$PROBLEMS" ]; then
+  echo "verification failed:" >&2
+  sed 's/^/   FAIL: /' "$PROBLEMS" >&2
+  exit 1
+fi
+echo "   OK: the APK carries exactly the rebuilt dex files and every native library,"
+echo "       the manifest passed every check, and no authority the manifest renamed"
+echo "       survives in the tree or in a dex"
 
 echo
 echo "built $OUT ($(stat -c%s "$OUT") bytes)"
