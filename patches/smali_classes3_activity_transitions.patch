@@ -1,0 +1,60 @@
+--- a/smali_classes3/com/sec/android/app/myfiles/ui/MainActivity.smali
++++ b/smali_classes3/com/sec/android/app/myfiles/ui/MainActivity.smali
+@@ -2572,7 +2572,7 @@
+ .end method
+ 
+ .method public onCreate(Landroid/os/Bundle;)V
+-    .locals 10
++    .locals 13
+ 
+     sget-object v0, Ljq/b;->k:Ljq/b;
+ 
+@@ -2601,6 +2601,18 @@
+     if-nez v0, :cond_1
+ 
+     invoke-super {p0, p1}, Landroidx/fragment/app/q0;->onCreate(Landroid/os/Bundle;)V
++    const/4 v10, 0x0
++
++    const v11, 0x7f010000
++
++    const v12, 0x7f010001
++
++    invoke-virtual {p0, v10, v11, v12}, Landroid/app/Activity;->overrideActivityTransition(III)V
++
++    const/4 v10, 0x1
++
++    invoke-virtual {p0, v10, v11, v12}, Landroid/app/Activity;->overrideActivityTransition(III)V
++
+ 
+     iget-object p1, p0, Lcom/sec/android/app/myfiles/ui/MainActivity;->logTag:Ljava/lang/String;
+ 
+--- a/smali_classes3/com/sec/android/app/myfiles/ui/AbsDialogStyleActivity.smali
++++ b/smali_classes3/com/sec/android/app/myfiles/ui/AbsDialogStyleActivity.smali
+@@ -724,7 +724,7 @@
+ .end method
+ 
+ .method public onCreate(Landroid/os/Bundle;)V
+-    .locals 3
++    .locals 6
+ 
+     invoke-virtual {p0, p1}, Lcom/sec/android/app/myfiles/ui/AbsDialogStyleActivity;->createInstanceId(Landroid/os/Bundle;)V
+ 
+@@ -806,6 +806,18 @@
+     :cond_1
+     :goto_0
+     invoke-super {p0, p1}, Landroidx/fragment/app/q0;->onCreate(Landroid/os/Bundle;)V
++    const/4 v3, 0x0
++
++    const v4, 0x7f010000
++
++    const v5, 0x7f010001
++
++    invoke-virtual {p0, v3, v4, v5}, Landroid/app/Activity;->overrideActivityTransition(III)V
++
++    const/4 v3, 0x1
++
++    invoke-virtual {p0, v3, v4, v5}, Landroid/app/Activity;->overrideActivityTransition(III)V
++
+ 
+     return-void
+ .end method

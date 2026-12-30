@@ -19,8 +19,8 @@ which is public.
 - Manage storage no longer crashes: the entry takes the app's own unsupported path.
 - Exactly one LAUNCHER entry (MainActivity with MAIN), enforced by a build check.
 - File sharing through our own FileProvider resolves our authority (see below).
-- Activity transitions are **not** applied: the API that would do it is missing from this
-  device's framework and `overridePendingTransition` is a no-op at targetSdk 34+.
+- Activity transitions **are** applied, through `overrideActivityTransition` (API 34+); an
+  earlier attempt called a method that does not exist and was mistaken for a missing API.
 
 ## What is in the repo
 
@@ -309,26 +309,67 @@ Replacing the data model with public APIs would mean rewriting the controller's 
 app sizes, total app size, sub-user capacity and app cache info all come from that
 provider.
 
-## Activity transitions: nothing is applied
+## Activity transitions: applied through the right method
 
 The app ships One UI transition animations (`res/anim/activity_open_enter.xml`,
-`activity_open_exit.xml`, ids `0x7f010000` / `0x7f010001`) but never applied them, and its
-theme sets no `windowAnimationStyle`.
+`activity_open_exit.xml`, ids `0x7f010000` / `0x7f010001`) and now applies them.
 
-A patch that called `overridePendingTransition` from `MainActivity.onStart` was shipped in
-v0.2.0 and removed in v0.2.2: at targetSdk 34 and above that call is ignored by the
-platform, and this build targets 37, so it was dead code. `setOverrideActivityTransition`,
-the replacement, does not exist in this device's framework at all:
+The earlier conclusion that this device's framework had no such API was wrong, and wrong
+because of a name. A patch called `setOverrideActivityTransition`; there is no such method
+anywhere, so it threw:
 
 ```
 java.lang.NoSuchMethodError: No virtual method setOverrideActivityTransition(III)V in
 class Landroid/app/Activity; or its super classes
 ```
 
-So the app cannot set its own activity transitions on this device. Page-to-page motion
-inside the app is a different path: `tl/s0.r` -> `yl/f.showViEffect` -> `ViManager`
-(`com/sec/android/app/myfiles/ui/manager/ViManager.smali`), gated by
-`animationsEnabled`, which reads the three `Settings.Global` animation scales.
+The public method, added in API 34, is `overrideActivityTransition`:
+
+    public void overrideActivityTransition(int overrideType, int enterAnim, int exitAnim)
+
+AOSP `android-14.0.0_r1`, `core/java/android/app/Activity.java:6528` (three arguments) and
+`:6577` (the four-argument form with a background colour). `OVERRIDE_TRANSITION_OPEN` is 0
+and `OVERRIDE_TRANSITION_CLOSE` is 1 (`:1024`, `:1030`). The javadoc says it may be called
+any time while the activity is alive, that OPEN is set in the activity being opened and
+CLOSE in the activity being closed, and that it outranks `Window.setWindowAnimations`. It
+is public API, not a hidden one, so it is not in `docs/hidden-api-inventory.md`.
+
+`patches/smali_classes3_activity_transitions.patch` calls it once with OPEN and once with
+CLOSE, in `MainActivity.onCreate` and `AbsDialogStyleActivity.onCreate`, which are the two
+activity roots in this app (every other activity extends one of them). Both calls use the
+two animations the APK already ships. There are no dedicated close animations in this APK,
+so close reuses the open pair; if that looks wrong on the device, deleting the CLOSE call
+is one instruction and nothing else depends on it.
+
+The build does not recompile resources, so no animation file can be added or edited to fix
+that: see "What this build cannot change" below.
+
+`overridePendingTransition` remains a no-op at targetSdk 34+, and the app still does not
+use it. Page-to-page motion inside the app is a separate path that works: `tl/s0.r` ->
+`yl/f.showViEffect` -> `ViManager` (`com/sec/android/app/myfiles/ui/manager/ViManager.smali`)
+and `UiViManager`, gated by `animationsEnabled`, which reads the three `Settings.Global`
+animation scales.
+
+
+## What this build cannot change
+
+The build repacks the original APK and replaces exactly three things in it: `classes*.dex`
+from the patched smali, `AndroidManifest.xml` from the patcher, and `resources.arsc` with
+only the package name rewritten. Every other entry - every layout, every `res/anim` file,
+every string, every drawable, the whole `res/` tree - is copied out of the base APK
+untouched.
+
+So a change to any file under `res/` in this repository has no effect on the APK. It is not
+a bug to fix in a patch; it is a property of the pipeline, and it bounds what this project
+can do:
+
+- Fixes that live in code (smali) ship.
+- Fixes that need a new or edited layout, string, animation, colour or drawable do not.
+- A string can still be changed in code at runtime, but it will not be translated in the
+  resource table, so the missing-Arabic-strings work cannot be done as a resource edit.
+- Making a resource edit ship means rebuilding `resources.arsc` from sources, which this
+  pipeline deliberately does not attempt (`apktool b` fails at resource linking, and the
+  build treats that failure as expected).
 
 ## Audit status
 

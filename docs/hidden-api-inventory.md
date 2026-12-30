@@ -49,7 +49,7 @@ as distinct hidden framework members, and it is not 21 call sites.
 | `android.widget.ImageView.semSetHoverPopupType` | `(I)V` | 3 | `FileListAdapterItemHelper.smali`, `AirViewListenerHelper.smali` |
 | `android.widget.TextView.semSetButtonShapeEnabled` | `(Z)V` | 5 | `CopyMoveBottomViewManager.smali`, `HomeGroupAdapter.smali`, `FileListItemSearchRecent.smali`, `SortByItemLayout.smali` |
 
-## Samsung platform classes not bundled in the APK (10)
+## Samsung platform classes not bundled in the APK (12)
 
 | Class | Member | Signature | Sites | Files |
 | --- | --- | --- | --- | --- |
@@ -63,6 +63,36 @@ as distinct hidden framework members, and it is not 21 call sites.
 | `com.samsung.android.widget.SemTipPopup` | `setMessage` | `(Ljava/lang/CharSequence;)V` | 1 | `BubbleTipHelper.smali` |
 | `com.samsung.android.widget.SemTipPopup` | `setTargetPosition` | `(II)V` | 1 | `BubbleTipHelper.smali` |
 | `com.samsung.android.widget.SemTipPopup` | `show` | `(I)V` | 1 | `BubbleTipHelper.smali` |
+| `android.view.SemBlurInfo` | `(type)` | - | 8 | `AbsDialogStyleActivity.smali` |
+| `android.view.SemBlurInfo$Builder` | `<init>`/`setBackgroundColor`/`setColorCurvePreset`/`setBackgroundCornerRadius`/`build` | `(I)V`, `(I)L...Builder;`, `(F)L...Builder;`, `()Landroid/view/SemBlurInfo;` | 11 | `AbsDialogStyleActivity.smali` |
+
+
+### `android.view.SemBlurInfo` and why the class-level sweep missed it
+
+A review found this one missing from the inventory, and it was: the member `View.semSetBlurInfo`
+was listed, but the two types it needs were not. The reason is a filter bug worth remembering -
+the sweep looked for `sem`/`Sem` members under `android.*` and for private classes only under
+`com.samsung.*` and `com.sec.*`, so a Samsung-private class sitting in the `android.view`
+namespace fell between the two rules. Any future sweep has to look for `Landroid/...Sem*;` too.
+
+It is a platform class, not bundled: there is no `SemBlurInfo.smali` anywhere in the tree, so the
+class comes from the device. The app builds it in `AbsDialogStyleActivity.setWindowBlur` (both
+branches, night and day, `:466-515`) and passes it to `setBlurEffect`, which calls
+`View.semSetBlurInfo` at `:426`. There is no try/catch in that file at all.
+
+What keeps that from being an unconditional crash is a gate in `onCreate` at `:753`:
+`sget-boolean Lpl/h;->k:Z`, which is the Samsung floating feature
+`SEC_FLOATING_FEATURE_GRAPHICS_SUPPORT_3D_SURFACE_TRANSITION_FLAG` (`pl/h.smali:113-118`), plus
+`hv/k.K(context)`, which is "no Samsung theme is applied". Off a Samsung device the floating
+feature reads false, so the blur path is never entered and the class is never loaded. On a
+Samsung device with the flag on and no theme, the class has to be there or the first dialog-style
+screen throws `NoClassDefFoundError` while building the builder.
+
+The guarded path already exists and is unused: `pl/g.K(View, Object)` (`SeslViewReflector`) does
+`Class.forName("android.view.SemBlurInfo")`, looks up `hidden_semSetBlurInfo`, and catches
+`ClassNotFoundException`. Nothing calls it - `rg` finds no caller for
+`Lpl/g;->K(Landroid/view/View;Ljava/lang/Object;)V`. Pointing `setBlurEffect` at it instead of the
+direct call is the whole fix, and it needs no new wrapper.
 
 
 ## Planned wrapper: the four that crash a first screen
@@ -96,8 +126,9 @@ how few taps away the call is and whether the failure is a crash or a degraded s
 | 6 | `InputMethodManager.semForceHideSoftInput` | search, ask-input dialog | the keyboard stays up; degraded, not fatal |
 | 7 | `PackageManager.semGetApplicationIconForIconTray` | manage-storage lists | those lists lose their icons |
 | 8 | `View.semSetHoverPopupType`, `View.semGetHoverPopup` | AirView, hover popups | hover does nothing |
-| 9 | the accessibility and blur calls | accessibility helpers, dialog styling | accessibility focus and blur are lost |
-| 10 | the remaining single-site calls | one screen each | one screen degrades |
+| 9 | `View.semSetBlurInfo` and the `android.view.SemBlurInfo` types | `AbsDialogStyleActivity.onCreate`, so every dialog-style screen, but only when the Samsung 3D-transition floating feature is on and no theme is applied | `NoClassDefFoundError` opening that screen |
+| 10 | the accessibility calls | accessibility helpers | accessibility focus is lost |
+| 11 | the remaining single-site calls | one screen each | one screen degrades |
 
 
 ## Deliberate handoffs to other apps (leave these alone)

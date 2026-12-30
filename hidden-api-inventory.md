@@ -12,9 +12,16 @@ can fail on a device the app was not built for:
 - **Samsung platform class**: a `com.samsung.*` or `com.sec.*` class that is not bundled in the
   APK. Present on Samsung devices, absent elsewhere; a missing class is `NoClassDefFoundError`.
 
-How this list was produced: every `.class` descriptor defined in the three smali roots is the
-set of classes the APK ships; every `invoke-*` in `com/sec/android/app/myfiles/**` whose target
-is outside that set is an external call, and the two filters above pick the risky ones.
+
+How this list was produced, and why the distinction matters: the set of classes the APK
+actually contains is every `.class` descriptor defined in the three smali roots; an external
+call is any `invoke-*` in `com/sec/android/app/myfiles/**` whose target is outside that set.
+That is what separates **bundled Samsung SDK code** - SpenPdfViewer, VexFwk, the hover-popup
+classes and the rest, which ship inside the APK and cannot go missing - from a **hidden
+platform API**, which is a member of a class the device provides. Only the second kind can
+fail at a call site. Counting "Samsung calls" without that split overstates the exposure by
+an order of magnitude, which is what happened in the room's "21 calls" figure: the 21 is right
+as distinct hidden framework members, and it is not 21 call sites.
 
 ## Hidden framework APIs (21)
 
@@ -42,7 +49,7 @@ is outside that set is an external call, and the two filters above pick the risk
 | `android.widget.ImageView.semSetHoverPopupType` | `(I)V` | 3 | `FileListAdapterItemHelper.smali`, `AirViewListenerHelper.smali` |
 | `android.widget.TextView.semSetButtonShapeEnabled` | `(Z)V` | 5 | `CopyMoveBottomViewManager.smali`, `HomeGroupAdapter.smali`, `FileListItemSearchRecent.smali`, `SortByItemLayout.smali` |
 
-## Samsung platform classes not bundled in the APK (10)
+## Samsung platform classes not bundled in the APK (12)
 
 | Class | Member | Signature | Sites | Files |
 | --- | --- | --- | --- | --- |
@@ -56,7 +63,53 @@ is outside that set is an external call, and the two filters above pick the risk
 | `com.samsung.android.widget.SemTipPopup` | `setMessage` | `(Ljava/lang/CharSequence;)V` | 1 | `BubbleTipHelper.smali` |
 | `com.samsung.android.widget.SemTipPopup` | `setTargetPosition` | `(II)V` | 1 | `BubbleTipHelper.smali` |
 | `com.samsung.android.widget.SemTipPopup` | `show` | `(I)V` | 1 | `BubbleTipHelper.smali` |
+| `android.view.SemBlurInfo` | `(type)` | - | 8 | `AbsDialogStyleActivity.smali` |
+| `android.view.SemBlurInfo$Builder` | `<init>`/`setBackgroundColor`/`setColorCurvePreset`/`setBackgroundCornerRadius`/`build` | `(I)V`, `(I)L...Builder;`, `(F)L...Builder;`, `()Landroid/view/SemBlurInfo;` | 11 | `AbsDialogStyleActivity.smali` |
 
+
+### `android.view.SemBlurInfo` and why the class-level sweep missed it
+
+A review found this one missing from the inventory, and it was: the member `View.semSetBlurInfo`
+was listed, but the two types it needs were not. The reason is a filter bug worth remembering -
+the sweep looked for `sem`/`Sem` members under `android.*` and for private classes only under
+`com.samsung.*` and `com.sec.*`, so a Samsung-private class sitting in the `android.view`
+namespace fell between the two rules. Any future sweep has to look for `Landroid/...Sem*;` too.
+
+It is a platform class, not bundled: there is no `SemBlurInfo.smali` anywhere in the tree, so the
+class comes from the device. The app builds it in `AbsDialogStyleActivity.setWindowBlur` (both
+branches, night and day, `:466-515`) and passes it to `setBlurEffect`, which calls
+`View.semSetBlurInfo` at `:426`. There is no try/catch in that file at all.
+
+What keeps that from being an unconditional crash is a gate in `onCreate` at `:753`:
+`sget-boolean Lpl/h;->k:Z`, which is the Samsung floating feature
+`SEC_FLOATING_FEATURE_GRAPHICS_SUPPORT_3D_SURFACE_TRANSITION_FLAG` (`pl/h.smali:113-118`), plus
+`hv/k.K(context)`, which is "no Samsung theme is applied". Off a Samsung device the floating
+feature reads false, so the blur path is never entered and the class is never loaded. On a
+Samsung device with the flag on and no theme, the class has to be there or the first dialog-style
+screen throws `NoClassDefFoundError` while building the builder.
+
+The guarded path already exists and is unused: `pl/g.K(View, Object)` (`SeslViewReflector`) does
+`Class.forName("android.view.SemBlurInfo")`, looks up `hidden_semSetBlurInfo`, and catches
+`ClassNotFoundException`. Nothing calls it - `rg` finds no caller for
+`Lpl/g;->K(Landroid/view/View;Ljava/lang/Object;)V`. Pointing `setBlurEffect` at it instead of the
+direct call is the whole fix, and it needs no new wrapper.
+
+
+## Planned wrapper: the four that crash a first screen
+
+A reflective wrapper is only worth having if the fallback is real. Catching and doing nothing
+turns a crash into a wrong screen, which is worse because it is silent.
+
+| Member | Fallback when the member is blocked | What the user sees |
+| --- | --- | --- |
+| `Dialog.semSetAnchor` | set the dialog window's gravity and, where the caller passed a view, offset it from that view's screen position with `getLocationOnScreen` | the dialog appears in the same place, without Samsung's anchoring refinement |
+| `ViewGroup$MarginLayoutParams.semSetMarginsRelative` | `setMargins(left, top, right, bottom)` on the same layout params | identical margins; the only difference is RTL mirroring, which is lost on a right-to-left layout |
+| `TextView/Button.semSetButtonShapeEnabled` | nothing at the call site, and the button keeps its XML shape | a button without Samsung's one-UI shape; purely visual |
+| `UserHandle.semGetMyUserId` | `android.os.Process.myUserHandle()` and, if that is unavailable, user 0 | the provider answers for the current user instead of throwing |
+
+The wrapper is reflective, so a typo in a lookup name or a signature string is a permanent
+silent fallback. The build therefore checks every wrapped member's class name, method name and
+signature string against this inventory before it compiles: see `tools/check-hidden-api.py`.
 
 ## Priority by reachability and failure mode
 
@@ -73,8 +126,31 @@ how few taps away the call is and whether the failure is a crash or a degraded s
 | 6 | `InputMethodManager.semForceHideSoftInput` | search, ask-input dialog | the keyboard stays up; degraded, not fatal |
 | 7 | `PackageManager.semGetApplicationIconForIconTray` | manage-storage lists | those lists lose their icons |
 | 8 | `View.semSetHoverPopupType`, `View.semGetHoverPopup` | AirView, hover popups | hover does nothing |
-| 9 | the accessibility and blur calls | accessibility helpers, dialog styling | accessibility focus and blur are lost |
-| 10 | the remaining single-site calls | one screen each | one screen degrades |
+| 9 | `View.semSetBlurInfo` and the `android.view.SemBlurInfo` types | `AbsDialogStyleActivity.onCreate`, so every dialog-style screen, but only when the Samsung 3D-transition floating feature is on and no theme is applied | `NoClassDefFoundError` opening that screen |
+| 10 | the accessibility calls | accessibility helpers | accessibility focus is lost |
+| 11 | the remaining single-site calls | one screen each | one screen degrades |
+
+
+## Deliberate handoffs to other apps (leave these alone)
+
+These are intents aimed at a **different** application on purpose: a container our own viewer
+cannot play, a Samsung editor, a system agent. They are not old-package references, so the
+package-reference guard does not and should not touch them - but they look exactly like one to
+a sweep that greps for `setClassName`, which is why they are written down here.
+
+| Target package | Where | What it is | Guarded? |
+| --- | --- | --- | --- |
+| `com.samsung.android.video` (`...player.activity.MoviePlayer`) | `OpenStreamVideoActivity` :176-215, `VideoViewerActivity`, `ol/g`, `tl/a0` | hand the streamed video to Samsung's player, with `finishOnCompletion` so this activity closes when playback ends | yes: `startActivity` is inside a try that catches `ActivityNotFoundException`, logs, and finishes |
+| `com.sec.android.app.vepreload` (`...SimpleVideoEditActivity`) | `VideoViewerActivity` | hand the video to Samsung's video editor | not checked here |
+| `com.sec.android.gallery3d` (`...app.GalleryActivity`) | `tl/a0` | open an image in Gallery | not checked here |
+| `com.samsung.android.app.notes` | `PdfEditorManager` | open a PDF in Samsung Notes | not checked here |
+| `com.samsung.android.app.networkstoragemanager` | `Helper` | the Samsung network-storage add-on, when installed | checked through `Helper.installed()` before use |
+| `com.samsung.android.hwresourceshare.storage` | `qm/h`, `qm/g` | Samsung's storage-sharing settings | not checked here |
+| `com.sec.android.diagmonagent`, `com.sec.android.easyMover` | `ll/b`, `xm/u` | Samsung diagnostics and Smart Switch | not checked here |
+| `com.google.android.apps.docs`, `com.google.android.gms`, `com.microsoft.windowsintune.companyportal` | the Google Drive and MSAL sign-in code | third-party sign-in and document opening | MSAL handles its own absence |
+
+The one the review asked about, `OpenStreamVideoActivity`, is the first row: a deliberate
+handoff, and already guarded against the player being absent. It stays as it is.
 
 ## What to check on the device
 

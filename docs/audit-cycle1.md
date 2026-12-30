@@ -1,5 +1,15 @@
 # Cycle 1 defects: what was checked, and what the code says
 
+## How to read a verdict
+
+- **confirmed** - I read the code at HEAD and the defect is there. It obliges a fix, and the row names what changed.
+- **refuted** - I read the code at HEAD and the claim does not hold. It obliges the reason, naming the code that makes it untrue, so the next person can check that one place instead of re-reading the whole path.
+- **documented** - it is real but it is deliberate, or it is the user's decision to keep. It obliges a written reason in the repo, not a code change.
+- **open** - not established yet, in either direction. It obliges nothing and promises nothing; the row says what the next step is.
+
+Nothing is marked refuted because a repro failed. A refutation here always points at the code that
+would have to be wrong for the claim to be right.
+
 One row per item from the consolidated list. A verdict is only written here after reading the
 code at HEAD; "refuted" means the claim does not hold at HEAD and says where it breaks. Line
 numbers are for the commit named in the row, because they move.
@@ -15,6 +25,13 @@ numbers are for the commit named in the row, because they move.
 | F4 delete dialog counts on InterruptedException/ExecutionException | open | handlers print and fall through to the shared return | not started |
 | F5 unzip with no space check | open | not started | |
 | F8-F13, T1, T2, C5 | open | not started | |
+
+| SemBlurInfo is a hidden Samsung class the inventory misses | **confirmed** | the class is not in the tree at all, so it is platform-provided; it lives in `android.view`, which the sweep's two rules both skipped. Used in `AbsDialogStyleActivity` with no try/catch, gated by the Samsung 3D-transition floating feature and "no theme applied" | added to `hidden-api-inventory.md` with call sites, the gate, and the unused reflective helper `pl/g.K` that would fix it |
+| The six named sem* calls have no try/catch | **confirmed** | measured: 43 call sites across `semSetAnchor`, `SemTipPopup`, `SemHoverPopupWindow`, `semIsPopOver`, `semSetButtonShapeEnabled`, `semSetMarginsRelative`, `semSetBlurInfo`, and not one sits inside a try region in its own method | already in the inventory; the count and the call sites are now written down |
+| Activity transitions cannot be applied: the API is missing | **refuted** | the API is `Activity.overrideActivityTransition(int,int,int)`, public since API 34 (AOSP `android-14.0.0_r1` `Activity.java:6528`). The earlier patch called `setOverrideActivityTransition`, which does not exist in any version | transitions patch restored on the correct method; build and dex verified |
+| Activity transitions are unused resource files | **confirmed** | `res/anim/activity_open_enter.xml` and `activity_open_exit.xml` are referenced only by `res/values/public.xml` | they are now referenced by the restored patch |
+| "No transitions at all" | **refuted** | `ViManager` and `UiViManager` are live: 11 references from `FileListPage`, 7 from `ColumnPreferenceDelegate`, 6 from `SearchFilterView` | documented in the README as a separate working system |
+| A resource edit can ship | **refuted** | the repack copies every `res/` entry from the base APK; only dex, the manifest and `resources.arsc` (package name only) are replaced | written into the README as a hard constraint on the project |
 
 ## Reading the copy path, for the next person
 
