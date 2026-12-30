@@ -49,11 +49,13 @@ The six UI reports are triaged in `docs/device-check-list.md`: what is code (fix
 Written down so the work is not held in one conversation. Each item says what it needs, because
 "open" alone has cost me time twice today.
 
-1. **C5, the five unguarded manage-storage query calls** - crash class, confirmed, sites already
-   mapped: `kotlin/jvm/internal/x.A()` 13-189, `xm/l.s()` 2104-2332, `xm/l.t()` 2334-2446,
-   `di/i0.x()` 1221-3396, `q4/g.k()` 468-981. Needs: the same wrapper treatment as the four hidden-API
-   members, one build and one commit each so a breakage names its own method. The class-reference
-   guard added today covers the slip that broke a build earlier.
+1. **C5, the five unguarded manage-storage query calls** - crash class, confirmed. Done, one build
+   each: `kotlin/jvm/internal/x.A()` (returns the three -1s it already built, commit 0ad2f8f1) and
+   `xm/l.s()` (returns -1L, its own missing-answer value, commit b645fb0d). Remaining:
+   `xm/l.t()` 2334-2446, `di/i0.x()` 1221-3396, `q4/g.k()` 468-981. Each needs the query and its
+   move-result inside a catch that returns the method's existing "no answer" value; where the method
+   returns a cursor, the record must say what the caller gets (empty versus null) and the choice must
+   match what the callers already check.
 2. **SemBlurInfo** - confirmed hidden platform class, inventoried, not yet wrapped. Needs: route
    `AbsDialogStyleActivity.setBlurEffect` through a real wrapper (real method name, try/catch), not
    through `pl/g.K`, whose `hidden_`-prefixed lookup cannot be assumed to resolve.
