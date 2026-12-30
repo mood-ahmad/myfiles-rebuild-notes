@@ -99,6 +99,28 @@ how few taps away the call is and whether the failure is a crash or a degraded s
 | 9 | the accessibility and blur calls | accessibility helpers, dialog styling | accessibility focus and blur are lost |
 | 10 | the remaining single-site calls | one screen each | one screen degrades |
 
+
+## Deliberate handoffs to other apps (leave these alone)
+
+These are intents aimed at a **different** application on purpose: a container our own viewer
+cannot play, a Samsung editor, a system agent. They are not old-package references, so the
+package-reference guard does not and should not touch them - but they look exactly like one to
+a sweep that greps for `setClassName`, which is why they are written down here.
+
+| Target package | Where | What it is | Guarded? |
+| --- | --- | --- | --- |
+| `com.samsung.android.video` (`...player.activity.MoviePlayer`) | `OpenStreamVideoActivity` :176-215, `VideoViewerActivity`, `ol/g`, `tl/a0` | hand the streamed video to Samsung's player, with `finishOnCompletion` so this activity closes when playback ends | yes: `startActivity` is inside a try that catches `ActivityNotFoundException`, logs, and finishes |
+| `com.sec.android.app.vepreload` (`...SimpleVideoEditActivity`) | `VideoViewerActivity` | hand the video to Samsung's video editor | not checked here |
+| `com.sec.android.gallery3d` (`...app.GalleryActivity`) | `tl/a0` | open an image in Gallery | not checked here |
+| `com.samsung.android.app.notes` | `PdfEditorManager` | open a PDF in Samsung Notes | not checked here |
+| `com.samsung.android.app.networkstoragemanager` | `Helper` | the Samsung network-storage add-on, when installed | checked through `Helper.installed()` before use |
+| `com.samsung.android.hwresourceshare.storage` | `qm/h`, `qm/g` | Samsung's storage-sharing settings | not checked here |
+| `com.sec.android.diagmonagent`, `com.sec.android.easyMover` | `ll/b`, `xm/u` | Samsung diagnostics and Smart Switch | not checked here |
+| `com.google.android.apps.docs`, `com.google.android.gms`, `com.microsoft.windowsintune.companyportal` | the Google Drive and MSAL sign-in code | third-party sign-in and document opening | MSAL handles its own absence |
+
+The one the review asked about, `OpenStreamVideoActivity`, is the first row: a deliberate
+handoff, and already guarded against the player being absent. It stays as it is.
+
 ## What to check on the device
 
 The restriction status is per device and per platform build. The authoritative answer comes
