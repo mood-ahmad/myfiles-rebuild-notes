@@ -29,7 +29,9 @@ ROOT=$(pwd)
 BASE=${BASE:-$ROOT/base/myfiles-15.6.03.3.apk}
 # The md5 of the base APK the project was built against. A different file fails here rather
 # than producing a subtly different APK; override it only if you know you have a new base.
-BASE_MD5=${BASE_MD5:-e57e65050d91daa89f08887cfff8eed8}
+# A plain ${VAR-default}: an explicitly empty BASE_MD5 stays empty and stops the build,
+# instead of quietly falling back to the default.
+BASE_MD5=${BASE_MD5-e57e65050d91daa89f08887cfff8eed8}
 APKTOOL=${APKTOOL:-$ROOT/tools/apktool.jar}
 OLD_PKG=${OLD_PKG:-com.sec.android.app.myfiles}
 NEW_PKG=${NEW_PKG:-com.moodahmad.filez.manager}
@@ -44,7 +46,9 @@ KEY_PASS=${KEY_PASS:-}
 WORK=${WORK:-$ROOT/build}
 TREE=${TREE:-$WORK/tree}
 OUT=${OUT:-$WORK/filemanager.apk}
-BUILD_TOOLS=${BUILD_TOOLS:-${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/34.0.0}
+# build-tools: prefer BUILD_TOOLS, otherwise the newest installed set whose zipalign can
+# align to 16 KiB. Pinning a version here is what rots; the requirement is the capability.
+BUILD_TOOLS=${BUILD_TOOLS:-}
 JAVA=${JAVA:-java}
 PYTHON=${PYTHON:-python3}
 # versionCode for this build. Unset means "one more than the value in version-code.txt",
@@ -59,13 +63,46 @@ MAIN_ACTIVITY=${MAIN_ACTIVITY:-com.sec.android.app.myfiles.ui.MainActivity}
 
 die() { echo "error: $*" >&2; exit 1; }
 
+zipalign_can_align_16k() {
+  case "$("$1/zipalign" 2>&1 || true)" in
+    *"-P <pagesize_kb>"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if [ -z "$BUILD_TOOLS" ]; then
+  candidates=""
+  # Standard SDK layouts, plus any directory named in BUILD_TOOLS_DIRS for a toolchain
+  # that lives somewhere else, plus wherever zipalign on PATH came from.
+  for root in ${ANDROID_SDK_ROOT:-} ${ANDROID_HOME:-} $HOME/Android/Sdk \
+              /opt/android-sdk /usr/local/lib/android/sdk $BUILD_TOOLS_DIRS; do
+    [ -n "$root" ] || continue
+    for d in "$root"/build-tools/*/ "$root"/bt*/ "$root"/build-tools-*/; do
+      [ -x "$d/zipalign" ] && candidates="$candidates$d\n"
+    done
+  done
+  if command -v zipalign >/dev/null 2>&1; then
+    candidates="$candidates$(dirname "$(command -v zipalign)")/\n"
+  fi
+  for d in $(printf "%b" "$candidates" | sort -rV); do
+    have=1
+    for t in zipalign apksigner dexdump aapt2; do
+      [ -x "$d/$t" ] || have=0
+    done
+    [ "$have" = 1 ] || continue
+    if zipalign_can_align_16k "$d"; then BUILD_TOOLS=${d%/}; break; fi
+  done
+  [ -n "$BUILD_TOOLS" ] || die "no build-tools with a 16 KiB-capable zipalign (35 or newer) found; set BUILD_TOOLS"
+fi
+
 # ---------------------------------------------------------------- preconditions
 [ -f "$BASE" ] || die "base APK not found: $BASE (set BASE)"
-if [ -n "$BASE_MD5" ]; then
-  ACTUAL_MD5=$(md5sum "$BASE" | cut -d' ' -f1)
-  [ "$ACTUAL_MD5" = "$BASE_MD5" ] || die "base APK md5 is $ACTUAL_MD5, expected $BASE_MD5 \
-(set BASE_MD5 if you really have a different base)"
-fi
+# Not optional: an unset pin would protect only whoever remembered to set it. A different
+# base is allowed, but only by naming its md5.
+[ -n "$BASE_MD5" ] || die "BASE_MD5 must name the md5 of the base APK (it may not be empty)"
+ACTUAL_MD5=$(md5sum "$BASE" | cut -d' ' -f1)
+[ "$ACTUAL_MD5" = "$BASE_MD5" ] || die "base APK md5 is $ACTUAL_MD5, expected $BASE_MD5 \
+(set BASE_MD5 to the md5 of the base you really mean to build from)"
 [ -f "$APKTOOL" ] || die "apktool not found: $APKTOOL (set APKTOOL)"
 [ -n "$KEYSTORE" ] || die "set KEYSTORE to your signing keystore (it is not in the repo; see README)"
 [ -f "$KEYSTORE" ] || die "keystore not found: $KEYSTORE"
@@ -88,6 +125,16 @@ if [ -z "$VERSION_CODE" ]; then
   BASE_CODE=$("$BUILD_TOOLS/aapt2" dump badging "$BASE" 2>/dev/null \
     | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
   [ -n "$BASE_CODE" ] || die "cannot read the versionCode of $BASE; set VERSION_CODE"
+  # A shallow clone reports one commit, which would produce a versionCode that installs
+  # but does not match the commit it came from. Deepen it, or stop and say so.
+  if [ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+    echo "   shallow clone: fetching the full history to count commits"
+    git -C "$ROOT" fetch --unshallow --quiet 2>/dev/null \
+      || git -C "$ROOT" fetch --depth=2147483647 --quiet 2>/dev/null \
+      || true
+    [ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "false" ] \
+      || die "this clone is shallow and the history could not be fetched; the commit count would be wrong. Run 'git fetch --unshallow' or set VERSION_CODE explicitly"
+  fi
   COMMITS=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null) || COMMITS=""
   [ -n "$COMMITS" ] || die "no git history in $ROOT: set VERSION_CODE explicitly"
   VERSION_CODE=$((BASE_CODE + COMMITS))
@@ -297,14 +344,20 @@ import struct
 raw = open(out, 'rb').read()
 so_bad = []
 for it in zo.infolist():
-    if not it.filename.endswith('.so') or it.compress_type != zipfile.ZIP_STORED:
+    if not it.filename.endswith('.so'):
+        continue
+    if it.compress_type != zipfile.ZIP_STORED:
+        # With extractNativeLibs=false the loader maps the library in place, so a
+        # compressed one cannot be loaded at all. Skipping it would be skipping the case
+        # this check exists for.
+        so_bad.append('%s is compressed (STORED required)' % it.filename)
         continue
     nlen, mlen = struct.unpack_from('<HH', raw, it.header_offset + 26)
     data_off = it.header_offset + 30 + nlen + mlen
     if data_off % 16384:
         so_bad.append('%s at %d (%%16384 = %d)' % (it.filename, data_off, data_off % 16384))
 if so_bad:
-    problems.append('%d native libraries are not 16 KiB aligned: %s'
+    problems.append('%d native libraries are not loadable in place: %s'
                     % (len(so_bad), '; '.join(so_bad[:4])))
 else:
     print("   native libraries: every uncompressed .so is 16 KiB aligned")

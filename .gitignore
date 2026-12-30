@@ -1,4 +1,7 @@
+build/
+tree/build/
 __pycache__/
 *.pyc
-build/
-version-code.txt
+keystore/
+*.keystore
+*.jks

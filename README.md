@@ -5,9 +5,10 @@ as its own package next to the system app instead of updating it.
 
 Goal: same UI and behaviour, own package identity, no Samsung signature requirement.
 
-**Privacy.** This repository is private. It was public for a short window on Dec 30 2026
-so an outside checker could read it, then closed again. It contains Samsung's original
-APK and the decoded tree, which is why it does not stay public. The binary-free version of
+**Privacy.** This repository is public as of Dec 30 2026 (checked through the GitHub API:
+`private=false`), so that outside reviewers can read it. It contains Samsung's original
+APK and the decoded tree. Mohamad owns the visibility setting and may change it at any
+time; the state above is what the API said at that moment, not a promise. The binary-free version of
 the same work is [mood-ahmad/myfiles-rebuild-notes](https://github.com/mood-ahmad/myfiles-rebuild-notes),
 which is public.
 
@@ -30,13 +31,17 @@ which is public.
 | `tools/patch_manifest.py` | rewrites package identity, removes test activities, strips stray LAUNCHER entries, sets versionCode |
 | `tools/patch_arsc.py` | renames the package inside `resources.arsc` |
 | `tools/verify_manifest.py` | verifies the built manifest: permission/provider references, raw vs typed values, the single LAUNCHER entry |
+| `tools/patch_authorities.py` | carries the manifest's provider-authority renames into the code, and checks them |
+| `tools/patch_package_refs.py` | points the code's ComponentName/setClassName/setPackage/Uri/permission references at this package |
+| `tools/check-release.py` | refuses an APK whose versionCode does not match the commit it is tagged at |
 | `tools/build.sh` | the whole pipeline, original APK to signed, verified APK |
 | `tools/apktool.jar` | apktool 2.11.1 |
 | `patches/` | five smali patches and `apply.sh`, which dry-runs them all first and then applies them in order |
-| `tree/` | a decoded tree with the patches applied, kept as a reference copy; the build decodes its own |
-| `resources/` | the first hand-made patched manifest and resource table, kept only as a comparison point |
+| `tree/` | a clean decode of the base APK with no patches applied; the build decodes its own into `build/tree` |
+| `resources/AndroidManifest.xml` | the byte-exact original manifest from `base/myfiles-15.6.03.3.apk` (md5 `561a59429c6b2bfaae6d4e3096f18e28`) |
+| `resources/resources.arsc` | the resource table `patch_arsc.py` reproduces byte for byte (md5 `2294cf0790b60e90114511285685bdf6`) |
 
-The signing keystore is **not** in this repository. See Signing.
+The signing key is not in the working tree, but it is in this repository's history. See Signing.
 
 ## Requirements
 
@@ -85,7 +90,8 @@ What the script does:
    than the expected resource-compile one stops the build with apktool's log.
 6. The original zip is repacked with the patched manifest, the patched table and the
    rebuilt dex files, dropping only `SEC-INF/*` and the original signature files.
-7. `zipalign -p -f 4`, then `apksigner sign` (v1 signing off, v2/v3 on) with the keystore.
+7. `zipalign -P 16 -f 4`, then `apksigner sign` with the keystore. v1 is off; the APK
+   verifies as v3 (v2 is not written when v3 covers the minSdk), see Releasing.
    The passwords reach apksigner through mode-600 files, not through argv.
 8. Verification of the built APK, all fatal: permission/provider references and raw vs
    typed values, exactly one LAUNCHER entry owned by `MAIN_ACTIVITY` with MAIN, no
@@ -138,6 +144,44 @@ you decode a copy of the same APK under a different filename is `apkFileName` in
 The build never reads `tree/`. It decodes the base APK into `build/tree` and applies the
 identity rewrite and the patches there, so `tree/` shows the base APK as it is: the old
 package name, the old provider authorities, and none of the patches.
+
+### Adding a reference to the old package is not caught automatically
+
+`tools/patch_package_refs.py` moves 31 named sites and deliberately keeps 7 others, each
+with its reason. The guard checks those lists: a named site that goes back to the old
+name fails the build, and a deliberate one that gets renamed also fails. What it cannot
+do is notice a **new** old-package reference that nobody listed. If you add code that
+builds a ComponentName, calls setClassName or setPackage, parses a `package:` or
+`android.resource://` Uri, or names one of this app's permissions, add it to `MUST` in
+that file in the same commit.
+
+## How the claims in this file were checked
+
+Every number and hash below was produced by a command run against this repository. The
+command is given so the next person can repeat it instead of trusting the sentence.
+
+| Claim | Command | Result |
+| --- | --- | --- |
+| the base APK is the expected one | `md5sum base/myfiles-15.6.03.3.apk` | `e57e65050d91daa89f08887cfff8eed8` |
+| the resource table is reproduced byte for byte | `md5sum resources/resources.arsc` | `2294cf0790b60e90114511285685bdf6` |
+| the reference manifest is the original one | `md5sum resources/AndroidManifest.xml` | `561a59429c6b2bfaae6d4e3096f18e28` |
+| apktool version | `java -jar tools/apktool.jar --version` | `2.11.1` |
+| five smali patches | `ls patches/*.patch \| wc -l` | `5` |
+| the manifest patcher rewrites 32 attributes | `python3 tools/patch_manifest.py --src base/myfiles-15.6.03.3.apk --out /tmp/m.xml` | `patches: 32 ... new strings: 20` |
+| ... and its two output md5s | `md5sum /tmp/m.xml`, with and without `--version-code 1560303002` | `c7c21d9b...` / `19bfcce3...` |
+| thirteen provider authorities are renamed | `patch_manifest.py --authority-map` | 13 entries |
+| the tracked tree is a clean decode | `diff -rq tree <fresh decode>` | no differences |
+| the build never reads the tracked tree | `grep -n 'tree' tools/build.sh` | only `build/tree` |
+| the three test activities are gone | `grep -c InstrumentationActivityInvoker /tmp/ship.xml.txt` | 0 for each |
+| one LAUNCHER entry survives | `verify_manifest.py --expect-launcher` | `OK: exactly one LAUNCHER entry` |
+| 188 permission/provider attributes checked | `verify_manifest.py` | `checked 188 ...` |
+| every native library is 16 KiB aligned | `zipalign -c -P 16 -v 4 build/filemanager.apk` | `Verification succesful` |
+| the released APK verifies | `apksigner verify --verbose --print-certs` | v3 true, certificate digest as recorded |
+
+The audit table further down is different in kind: it records what an outside reviewer
+reported and what was done about it. Each row was re-checked against the code at the time
+it was closed, but the table is a history, not a live claim. Where a row says "fixed",
+the fix is in the tree; where it says "by decision", the decision is Mohamad's.
 
 ## Reproducibility
 
@@ -332,7 +376,7 @@ deferred until it can be verified on hardware.
 
 ## Signing
 
-The keystore is not in this repository. Create your own once, outside git:
+To sign your own build, create a keystore once, outside git:
 
 ```sh
 keytool -genkeypair -v -keystore filemanager.jks -alias dbg \
@@ -345,7 +389,7 @@ Then build with `KEYSTORE`, `KS_PASS`, `KEY_ALIAS` and `KEY_PASS` set.
 
 The build installed on the phone uses a debug key whose certificate SHA-256 is
 `BB:9E:BB:9A:CA:85:F2:ED:FD:98:F7:0D:D5:24:2B:0E:CC:F7:43:9D:F0:E6:FF:D6:C4:C9:11:3C:82:DA:11:FF`.
-It is kept outside the repository.
+It is kept outside the working tree. It is also in this repository's history: see below.
 
 **Changing the signing key means the installed package cannot be updated in place.**
 Android only accepts an update signed with the same certificate, so the app has to be

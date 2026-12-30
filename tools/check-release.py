@@ -80,8 +80,15 @@ def main():
 
     sha = subprocess.run(["git", "-C", args.repo, "rev-parse", args.commit],
                          capture_output=True, text=True, check=True).stdout.strip()
+    shallow = subprocess.run(["git", "-C", args.repo, "rev-parse", "--is-shallow-repository"],
+                             capture_output=True, text=True).stdout.strip()
     commits = int(subprocess.run(["git", "-C", args.repo, "rev-list", "--count", sha],
                                  capture_output=True, text=True, check=True).stdout)
+    if shallow == "true":
+        print("history     SHALLOW: this clone does not have the full history, so the commit "
+              "count is not the real one. Run 'git fetch --unshallow' and try again.",
+              file=sys.stderr)
+        return 1
     code = version_code(args.apk)
     md5 = hashlib.md5(open(args.apk, "rb").read()).hexdigest()
     size = os.path.getsize(args.apk)
