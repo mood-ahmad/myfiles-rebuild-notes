@@ -88,11 +88,26 @@ feature reads false, so the blur path is never entered and the class is never lo
 Samsung device with the flag on and no theme, the class has to be there or the first dialog-style
 screen throws `NoClassDefFoundError` while building the builder.
 
-The guarded path already exists and is unused: `pl/g.K(View, Object)` (`SeslViewReflector`) does
-`Class.forName("android.view.SemBlurInfo")`, looks up `hidden_semSetBlurInfo`, and catches
+A guarded path exists and is unused: `pl/g.K(View, Object)` (`SeslViewReflector`) does
+`Class.forName("android.view.SemBlurInfo")`, looks up a method, and catches
 `ClassNotFoundException`. Nothing calls it - `rg` finds no caller for
-`Lpl/g;->K(Landroid/view/View;Ljava/lang/Object;)V`. Pointing `setBlurEffect` at it instead of the
-direct call is the whole fix, and it needs no new wrapper.
+`Lpl/g;->K(Landroid/view/View;Ljava/lang/Object;)V`.
+
+But do not count it as a working guard yet. The name it looks up is `hidden_semSetBlurInfo`, and
+the lookup is a plain `Class.getDeclaredMethod(name, params)` (`s9/a.A`, `smali_classes2/s9/a.smali:37`,
+which catches `NoSuchMethodException` and logs "Reflector did not find method = "). The real method
+is `semSetBlurInfo`; nothing in AOSP or the Samsung APIs is declared with a `hidden_` prefix. So
+unless this device's framework really does declare `hidden_`-prefixed aliases - which cannot be
+checked from here - the lookup returns null and the call becomes a silent no-op: no blur, no crash.
+
+That matters twice over. The same pattern is used by every other helper in `pl/g` (for example
+`L(TextView, Z)` looks up `hidden_semSetButtonShapeEnabled`), so none of them can be assumed to
+resolve. And it changes the wrapper plan: a wrapper must look up the real name inside a try/catch,
+not route through these helpers, or it will turn a crash into a silent loss of the feature.
+
+The device check that settles it: if the dialog blur and the one-UI button shape are visible on the
+phone today, the helpers resolve and the `hidden_` names are real; if those features are simply
+absent, they never did.
 
 
 ## Planned wrapper: the four that crash a first screen
