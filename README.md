@@ -240,6 +240,13 @@ installed package possible.
 Android only accepts an update signed with the same certificate, so the app has to be
 uninstalled and reinstalled, which loses its data and settings.
 
+**The key that was once committed to the working repository must be treated as known.**
+It was in that repository's history while the repository was briefly public, so anyone
+who read it then has it. It is a debug key used only for this app's own installs and
+stays in use for now. Any build handed to other people must be signed with a fresh
+private key that has never been in a repository, with a plan for the uninstall/reinstall
+that changing the key forces on every device that has the current build.
+
 ## Applying the patches
 
 ```sh
