@@ -22,7 +22,7 @@ numbers are for the commit named in the row, because they move.
 | C3 four missed old-package sites | **confirmed** | the sites the sweep skipped | fixed |
 | C4 storage paths | **confirmed** | path literals outside the rewrite table | fixed, listed in `patch_package_refs.py` |
 | F3 rename onto an existing name | open | operation layer has no `exists()` check; the UI check is not established | needs a decision before behaviour changes |
-| F4 delete dialog counts on InterruptedException/ExecutionException | open | handlers print and fall through to the shared return | not started |
+| F4 delete dialog counts on InterruptedException/ExecutionException | **confirmed**, fixed as far as code can | both handlers call `printStackTrace()` and fall through to the shared return at `:673`; no interrupt-flag restore and no marker in the result | interrupt flag restored in the InterruptedException handler (`patches/smali_classes3_delete_dialog_interrupt.patch`). The count itself cannot be marked unknown: the message is built from two ints by `getMessageByItemState`, and saying "counts unavailable" needs a new string resource, which this build cannot add |
 | F5 unzip with no space check | open | not started | |
 | F8-F13, T1, T2, C5 | open | not started | |
 
