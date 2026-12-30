@@ -48,7 +48,9 @@ The signing keystore is **not** in this repository. See Signing.
 - Android build-tools 34.0.0 or newer, providing `zipalign`, `apksigner` and `dexdump`
 - bash and the usual coreutils (`sed`, `grep`, `stat`, `md5sum`, `find`)
 
-No Gradle and no Android SDK build: resources are never recompiled.
+No Gradle and no Android SDK build. apktool does compile resources into a throwaway
+APK during the build, but that output is discarded: the shipped resource table is the
+patched one taken from the original APK.
 
 ## Build
 
