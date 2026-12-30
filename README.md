@@ -36,7 +36,6 @@ private.
 | `tools/build.sh` | the whole pipeline, original APK to signed, verified APK |
 | `tools/apktool.jar` | apktool 2.11.1 |
 | `patches/` | five smali patches and `apply.sh`, which dry-runs them all first and then applies them in order |
-| `version-code.txt` | the last versionCode used; the build bumps it after a successful build |
 
 The signing keystore is **not** in this repository. See Signing.
 
@@ -91,9 +90,11 @@ What the script does:
    the rebuilt dex files with matching bytes, and no old FileProvider authority left in
    any dex.
 
-The versionCode comes from `version-code.txt`: the build reads the first integer on the
-first line, adds one, and writes the file back **after** a successful build, so a failed
-build burns nothing. `VERSION_CODE` pins an exact value instead.
+The versionCode is derived, not stored: base APK versionCode + the number of commits in
+`git rev-list --count HEAD`. It changes with every commit, is identical for a clean clone of
+the same commit, and never rewrites a tracked file. Set `VERSION_CODE` to pin an exact
+value; you need to if the derived number would not be higher than the build already
+installed on the device.
 
 ## Reproducibility
 

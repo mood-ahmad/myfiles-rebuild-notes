@@ -47,8 +47,11 @@ PYTHON=${PYTHON:-python3}
 # versionCode for this build. Unset means "one more than the value in version-code.txt",
 # which is written back, so every build installs over the previous one. Set VERSION_CODE
 # to pin an exact value.
+# versionCode: derived from the base APK's versionCode plus the number of commits, so it
+# changes with every commit, is identical for a clean clone of the same commit, and never
+# rewrites a tracked file. Set VERSION_CODE to pin an exact value (required if the derived
+# one would not be higher than the build already installed on the device).
 VERSION_CODE=${VERSION_CODE:-}
-VERSION_FILE=${VERSION_FILE:-$ROOT/version-code.txt}
 MAIN_ACTIVITY=${MAIN_ACTIVITY:-com.sec.android.app.myfiles.ui.MainActivity}
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -73,17 +76,15 @@ JAVA_MAJOR=$("$JAVA" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | h
 [ "$JAVA_MAJOR" -ge 17 ] || die "JDK 17 or newer required (found $JAVA_MAJOR)"
 
 if [ -z "$VERSION_CODE" ]; then
-  if [ -f "$VERSION_FILE" ]; then
-    CURRENT_CODE=$(sed -n '1s/^[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$VERSION_FILE")
-  else
-    CURRENT_CODE=$("$BUILD_TOOLS/aapt2" dump badging "$BASE" 2>/dev/null \
-      | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
-  fi
-  [ -n "$CURRENT_CODE" ] || die "$VERSION_FILE must contain a single integer on its first line"
-  VERSION_CODE=$((CURRENT_CODE + 1))
-  echo "   versionCode: $VERSION_CODE (bumped from $CURRENT_CODE; $VERSION_FILE is written after a successful build)"
+  BASE_CODE=$("$BUILD_TOOLS/aapt2" dump badging "$BASE" 2>/dev/null \
+    | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+  [ -n "$BASE_CODE" ] || die "cannot read the versionCode of $BASE; set VERSION_CODE"
+  COMMITS=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null) || COMMITS=""
+  [ -n "$COMMITS" ] || die "no git history in $ROOT: set VERSION_CODE explicitly"
+  VERSION_CODE=$((BASE_CODE + COMMITS))
+  echo "   versionCode: $VERSION_CODE (base $BASE_CODE + $COMMITS commits)"
 else
-  echo "   versionCode: $VERSION_CODE (from VERSION_CODE; $VERSION_FILE is written after a successful build)"
+  echo "   versionCode: $VERSION_CODE (from VERSION_CODE)"
 fi
 
 echo "== 0/7 preconditions =="
@@ -250,9 +251,7 @@ for d in dexes:
 print("   OK: the APK carries exactly the rebuilt dex files and every native library")
 PYEOF
 
-printf '%s\n' "$VERSION_CODE" > "$VERSION_FILE"
-
 echo
 echo "built $OUT ($(stat -c%s "$OUT") bytes)"
-echo "versionCode $VERSION_CODE (recorded in $VERSION_FILE)"
+echo "versionCode $VERSION_CODE"
 echo "md5 $(md5sum "$OUT" | cut -d' ' -f1)"
