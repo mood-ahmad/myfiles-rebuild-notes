@@ -96,6 +96,11 @@ the same commit, and never rewrites a tracked file. Set `VERSION_CODE` to pin an
 value; you need to if the derived number would not be higher than the build already
 installed on the device.
 
+Because the number follows the commit count, a rebase, a squash or any history rewrite can
+lower it below what is installed on the phone, and the update is then refused with no
+obvious reason. Before the next build after a rewrite, compare the derived number with the
+installed one and set `VERSION_CODE` explicitly if it is not higher.
+
 ## Reproducibility
 
 `patch_arsc.py` reproduces the resource table that was fixed by hand, byte for byte:

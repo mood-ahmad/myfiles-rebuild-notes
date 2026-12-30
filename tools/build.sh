@@ -27,6 +27,9 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
 BASE=${BASE:-$ROOT/base/myfiles-15.6.03.3.apk}
+# The md5 of the base APK the project was built against. A different file fails here rather
+# than producing a subtly different APK; override it only if you know you have a new base.
+BASE_MD5=${BASE_MD5:-e57e65050d91daa89f08887cfff8eed8}
 APKTOOL=${APKTOOL:-$ROOT/tools/apktool.jar}
 OLD_PKG=${OLD_PKG:-com.sec.android.app.myfiles}
 NEW_PKG=${NEW_PKG:-com.moodahmad.filez.manager}
@@ -58,6 +61,11 @@ die() { echo "error: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- preconditions
 [ -f "$BASE" ] || die "base APK not found: $BASE (set BASE)"
+if [ -n "$BASE_MD5" ]; then
+  ACTUAL_MD5=$(md5sum "$BASE" | cut -d' ' -f1)
+  [ "$ACTUAL_MD5" = "$BASE_MD5" ] || die "base APK md5 is $ACTUAL_MD5, expected $BASE_MD5 \
+(set BASE_MD5 if you really have a different base)"
+fi
 [ -f "$APKTOOL" ] || die "apktool not found: $APKTOOL (set APKTOOL)"
 [ -n "$KEYSTORE" ] || die "set KEYSTORE to your signing keystore (it is not in the repo; see README)"
 [ -f "$KEYSTORE" ] || die "keystore not found: $KEYSTORE"
@@ -65,10 +73,11 @@ die() { echo "error: $*" >&2; exit 1; }
 [ -n "$KEY_ALIAS" ] || die "set KEY_ALIAS to the key alias inside the keystore"
 [ -n "$KEY_PASS" ] || die "set KEY_PASS to the key password"
 [ -d "$PATCHES" ] || die "patch directory not found: $PATCHES"
-command -v "$PYTHON" >/dev/null || die "python3 not found"
-command -v patch >/dev/null || die "patch not found"
-for t in zipalign apksigner dexdump; do
+for t in zipalign apksigner dexdump aapt2; do
   [ -x "$BUILD_TOOLS/$t" ] || die "$t not found in $BUILD_TOOLS (set BUILD_TOOLS)"
+done
+for t in "$PYTHON" patch git md5sum stat sed grep find sort; do
+  command -v "$t" >/dev/null || die "$t not found in PATH"
 done
 
 JAVA_MAJOR=$("$JAVA" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1)
@@ -207,7 +216,11 @@ printf '%s' "$KEY_PASS" > "$WORK/.keypass"
   --key-pass "file:$WORK/.keypass" --v1-signing-enabled false \
   --out "$OUT" "$WORK/aligned.apk"
 rm -f "$WORK/.kspass" "$WORK/.keypass"
-"$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | head -3
+if ! VERIFY_OUT=$("$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" 2>&1); then
+  printf '%s\n' "$VERIFY_OUT" >&2
+  die "apksigner verify failed"
+fi
+printf '%s\n' "$VERIFY_OUT" | sed -n '1,3p'
 
 echo "== verify the built APK =="
 "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$OUT" --old "$OLD_PKG" \

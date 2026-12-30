@@ -241,11 +241,12 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     old, new = args.old, args.new
-    if len(old) != len(new):
-        print("error: package names must be the same length "
-              "(%d vs %d) so resource offsets stay valid" % (len(old), len(new)),
-              file=sys.stderr)
+    if not old or not new:
+        print("error: --old and --new must not be empty", file=sys.stderr)
         return 2
+    # No length constraint: the new strings are appended to the pool and every attribute
+    # offset is shifted by the pool delta. (patch_arsc.py is the one with a length limit,
+    # because it overwrites a fixed 128-unit field in place.)
 
     remove = list(args.remove_activity or [])
     if not args.keep_test_activities:
@@ -266,6 +267,7 @@ def main(argv=None):
 
     patches = []  # (offset, new_string_index)
     int_patches = []  # (offset, value)
+    kept = []  # (element, attribute, value) that belongs to someone else
     new_strings = []
     index_of = {}
 
@@ -313,13 +315,19 @@ def main(argv=None):
             elif elem == "provider" and attr in ("readPermission", "writePermission"):
                 # The provider's own permission gates, which name our permissions.
                 target = rename(value)
+                if target is None:
+                    kept.append((elem, attr, value))
             elif elem in PERMISSION_ELEMENTS and attr == "name":
                 # <permission>, <permission-group>, <permission-tree>,
                 # <uses-permission>, <uses-permission-sdk-23>
                 target = rename(value)
+                if target is None:
+                    kept.append((elem, attr, value))
             elif elem in COMPONENT_ELEMENTS and attr == "permission":
                 # android:permission on an activity/service/receiver/provider
                 target = rename(value)
+                if target is None:
+                    kept.append((elem, attr, value))
             if target:
                 idx = add(target)
                 patches.append((a + ATTR_DATA, idx))  # typed value
@@ -351,6 +359,11 @@ def main(argv=None):
 
     print("patches: %d (%d attributes, typed + raw), new strings: %d, delta: %d"
           % (len(patches) // 2, len(patches) // 2, len(new_strings), delta))
+    if kept:
+        print("left unchanged (%d), they name a permission this app does not own:"
+              % len(kept))
+        for elem, attr, value in kept:
+            print("  %s@%s = %s" % (elem, attr, value))
     if args.version_code:
         print("versionCode set to %d" % args.version_code)
     print("wrote %s (%d bytes)" % (args.out, len(out)))
