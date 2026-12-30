@@ -5,15 +5,11 @@ as its own package next to the system app instead of updating it.
 
 Goal: same UI and behaviour, own package identity, no Samsung signature requirement.
 
-**No Samsung software is included in this repository.** The base Samsung My Files APK, its
-decoded tree (smali, resources, assets), the patched binary manifest and resource table,
-the signing keystore and every built APK are deliberately absent. They are Samsung's files,
-and publishing them would be redistribution. What is here is our own work: the scripts, the
-smali patches and the notes needed to reproduce the changes on a copy of the base
-application you own.
-
-The full working repository, which does contain the base APK and the decoded tree, is
-private.
+**Privacy.** This repository is private. It was public for a short window on Dec 30 2026
+so an outside checker could read it, then closed again. It contains Samsung's original
+APK and the decoded tree, which is why it does not stay public. The binary-free version of
+the same work is [mood-ahmad/myfiles-rebuild-notes](https://github.com/mood-ahmad/myfiles-rebuild-notes),
+which is public.
 
 ## Status (Dec 30, 2026)
 
@@ -29,6 +25,7 @@ private.
 
 | Path | What it is |
 | --- | --- |
+| `base/myfiles-15.6.03.3.apk` | the original Samsung APK, untouched (md5 `e57e65050d91daa89f08887cfff8eed8`) |
 | `tools/axml.py` | parser/builder for the binary Android XML (AXML) manifest and its string pool |
 | `tools/patch_manifest.py` | rewrites package identity, removes test activities, strips stray LAUNCHER entries, sets versionCode |
 | `tools/patch_arsc.py` | renames the package inside `resources.arsc` |
@@ -36,10 +33,17 @@ private.
 | `tools/build.sh` | the whole pipeline, original APK to signed, verified APK |
 | `tools/apktool.jar` | apktool 2.11.1 |
 | `patches/` | five smali patches and `apply.sh`, which dry-runs them all first and then applies them in order |
+| `tree/` | a decoded tree with the patches applied, kept as a reference copy; the build decodes its own |
+| `resources/` | the first hand-made patched manifest and resource table, kept only as a comparison point |
 
 The signing keystore is **not** in this repository. See Signing.
 
 ## Requirements
+
+build-tools **35 or newer**. zipalign before 35 cannot align a native library to
+16 KiB (`-P <pagesize_kb>`), and with `extractNativeLibs=false` a 4 KiB-aligned
+library installs and then fails to load on a 16 KiB page device. The build refuses
+a zipalign that cannot do it rather than producing an APK that dies on newer phones.
 
 - JDK 17 or newer (the build refuses anything lower)
 - python3
@@ -58,10 +62,9 @@ KEYSTORE=/path/to/key.jks KS_PASS=... KEY_ALIAS=dbg KEY_PASS=... ./tools/build.s
 ```
 
 `KEYSTORE`, `KS_PASS`, `KEY_ALIAS` and `KEY_PASS` have no defaults and must be set; the
-build stops with a message naming the missing one. `BASE` (the original APK) and `APKTOOL`
-(apktool 2.11.1) are not in this repository either: point them at your own copies. The
-rest have defaults: `PATCHES`, `WORK`, `TREE`, `OUT`, `BUILD_TOOLS`, `JAVA`, `PYTHON`,
-`OLD_PKG`, `NEW_PKG`, `DEX_API`, `VERSION_CODE`, `VERSION_FILE`, `MAIN_ACTIVITY`.
+build stops with a message naming the missing one. Other paths are environment variables
+with defaults: `BASE`, `APKTOOL`, `PATCHES`, `WORK`, `TREE`, `OUT`, `BUILD_TOOLS`, `JAVA`,
+`PYTHON`, `OLD_PKG`, `NEW_PKG`, `DEX_API`, `VERSION_CODE`, `MAIN_ACTIVITY`.
 
 What the script does:
 
@@ -91,15 +94,12 @@ What the script does:
    any dex.
 
 The versionCode is derived, not stored: base APK versionCode + the number of commits in
-`git rev-list --count HEAD`. It changes with every commit, is identical for a clean clone of
-the same commit, and never rewrites a tracked file. Set `VERSION_CODE` to pin an exact
-value; you need to if the derived number would not be higher than the build already
-installed on the device.
+`git rev-list --count HEAD`. It therefore changes with every commit, is identical for a
+clean clone of the same commit, and never rewrites a tracked file - a build leaves the
+working tree clean. Set `VERSION_CODE` to pin an exact value; you need to if the derived
+number would not be higher than the build already installed on the device.
 
-Because the number follows the commit count, a rebase, a squash or any history rewrite can
-lower it below what is installed on the phone, and the update is then refused with no
-obvious reason. Before the next build after a rewrite, compare the derived number with the
-installed one and set `VERSION_CODE` explicitly if it is not higher.
+Because the number follows the commit count, a rebase, a squash or any history rewrite can lower it below what is installed on the phone, and the update is then refused with no obvious reason. Before the next build after a rewrite, compare the derived number with the installed one and set `VERSION_CODE` explicitly if it is not higher.
 
 ## Verifying a change: grep the right tree
 
@@ -241,8 +241,8 @@ The app ships One UI transition animations (`res/anim/activity_open_enter.xml`,
 `activity_open_exit.xml`, ids `0x7f010000` / `0x7f010001`) but never applied them, and its
 theme sets no `windowAnimationStyle`.
 
-A patch that called `overridePendingTransition` from `MainActivity.onStart` shipped in
-v0.2.0 and was removed in v0.2.2: at targetSdk 34 and above that call is ignored by the
+A patch that called `overridePendingTransition` from `MainActivity.onStart` was shipped in
+v0.2.0 and removed in v0.2.2: at targetSdk 34 and above that call is ignored by the
 platform, and this build targets 37, so it was dead code. `setOverrideActivityTransition`,
 the replacement, does not exist in this device's framework at all:
 
