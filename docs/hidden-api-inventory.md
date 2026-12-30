@@ -152,9 +152,9 @@ how few taps away the call is and whether the failure is a crash or a degraded s
 | Priority | Member | Where it runs | If it is blocked |
 | --- | --- | --- | --- |
 | 1 | `Dialog.semSetAnchor` - **wrapped** | every dialog the app opens (`DialogUtils`, 7 sites) | was `NoSuchMethodError` when a dialog opened. Now `HiddenApiCompat.semSetAnchor` looks the method up by its real name inside a `catch (Throwable)` and, when it is missing, logs and leaves the dialog at its window position - the same thing a device without the method would show |
-| 2 | `ViewGroup$MarginLayoutParams.semSetMarginsRelative` | home and recent list adapters | crash while a list is laid out |
-| 3 | `TextView/Button.semSetButtonShapeEnabled` | sort bar, copy/move bar, home group, search results | crash while a list row is bound |
-| 4 | `UserHandle.semGetMyUserId` | `MyFilesProvider`, `SettingsIndexablesProvider` | provider throws for every caller, including our own picker |
+| 2 | `ViewGroup$MarginLayoutParams.semSetMarginsRelative` - **wrapped** | home and recent list adapters (2 sites) | was a crash while a list was laid out; now the fallback sets the same margins through setMarginStart/setMarginEnd, which keeps RTL |
+| 3 | `TextView/Button.semSetButtonShapeEnabled` - **wrapped** | sort bar, copy/move bar, home group, search results, preview, manage storage (8 sites) | was a crash while a list row was bound; now the button keeps its XML shape |
+| 4 | `UserHandle.semGetMyUserId` - **wrapped** | `MyFilesProvider`, `SettingsIndexablesProvider`, `tl/x1` (2), `tl/h`, `xm/p` - 6 sites, more than the two this table first counted | was a throw for every provider caller, including our own picker; now the fallback computes the same number from `Process.myUid() / 100000`, never a hardcoded 0, which would answer "owner" inside a work profile |
 | 5 | `Configuration.semIsPopOver` | settings screens, layout helpers, network storage | screen fails to lay out |
 | 6 | `InputMethodManager.semForceHideSoftInput` | search, ask-input dialog | the keyboard stays up; degraded, not fatal |
 | 7 | `PackageManager.semGetApplicationIconForIconTray` | manage-storage lists | those lists lose their icons |

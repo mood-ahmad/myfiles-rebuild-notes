@@ -364,8 +364,12 @@ therefore drift apart with nothing to notice: dex assembly does not resolve cros
 build stays green and the APK dies with `NoClassDefFoundError` on the first screen that reaches the
 call. `tools/check_class_refs.py` closes that: after the patches apply, every reference to a class
 in this app's own namespace must have a smali file in the tree, or the build refuses. It compares
-against what the base APK already references and lacks (five classes, R8 metadata pointing at
-removed types), so it only fires for something a patch introduced.
+against what the base APK already references and lacks, so it only fires for something a patch
+introduced. That baseline is five classes, named here because they are the reason a clean tree
+already trips the check: `AbsFileRepository`, `RecentFileInfo`, `FileInfo`, `DataLoaderParams` and
+`EventCallback` - R8 left metadata pointing at types it removed, and the shipped app runs that way.
+If the check ever reports one of those five on an untouched tree, the baseline was not recorded; it
+is not a new defect.
 
 ## What this build cannot change
 
