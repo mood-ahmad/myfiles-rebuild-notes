@@ -44,6 +44,30 @@ F5 fix notes, so the next run does not re-derive them:
 
 The six UI reports are triaged in `docs/device-check-list.md`: what is code (fixed or already in the inventory), what is a documented limit, and what needs the phone. Nothing in that batch is marked confirmed on the strength of a report alone.
 
+## Queue, in the order it should run
+
+Written down so the work is not held in one conversation. Each item says what it needs, because
+"open" alone has cost me time twice today.
+
+1. **C5, the five unguarded manage-storage query calls** - crash class, confirmed, sites already
+   mapped: `kotlin/jvm/internal/x.A()` 13-189, `xm/l.s()` 2104-2332, `xm/l.t()` 2334-2446,
+   `di/i0.x()` 1221-3396, `q4/g.k()` 468-981. Needs: the same wrapper treatment as the four hidden-API
+   members, one build and one commit each so a breakage names its own method. The class-reference
+   guard added today covers the slip that broke a build earlier.
+2. **SemBlurInfo** - confirmed hidden platform class, inventoried, not yet wrapped. Needs: route
+   `AbsDialogStyleActivity.setBlurEffect` through a real wrapper (real method name, try/catch), not
+   through `pl/g.K`, whose `hidden_`-prefixed lookup cannot be assumed to resolve.
+3. **F8, the 126 missing Arabic strings** - blocked by the resource constraint: strings live in
+   `resources.arsc`, and this build copies that file from the base APK. Needs: either a resource
+   pipeline (out of scope so far) or a decision to accept, and the honest answer is that it cannot be
+   fixed as a resource edit.
+4. **F9 and F10, the RTL-missing and hardcoded-text layouts** - same blocker, layouts are `res/`
+   files. Needs the same decision as F8 before any work.
+5. **F11-F13, T1, T2** - not read yet, so no verdict. Needs: read the items, verify each at HEAD,
+   then the same confirmed/refuted/documented treatment.
+6. **Report 4 of the six UI reports** - the only one not classified line by line. Needs: the same
+   pass the other five got, and its device-only items folded into `docs/device-check-list.md`.
+
 ## Reading the copy path, for the next person
 
 `si/b` is the local-storage operation class. `f()` is the cross-storage write: it builds the
