@@ -70,6 +70,25 @@ Written down so the work is not held in one conversation. Each item says what it
 6. **Report 4 of the six UI reports** - the only one not classified line by line. Needs: the same
    pass the other five got, and its device-only items folded into `docs/device-check-list.md`.
 
+### F4, the design the retry needs
+
+The obvious fix - "re-run the check once on failure" - cannot be dropped into the catch handlers,
+and it is worth writing down why before someone spends an hour discovering it. `executeFileCheck`
+overwrites both things a retry needs at the top: `p0` becomes the result object (`new-instance p0,
+FileCheckResult`), so the fragment is unreachable, and `p1` becomes the iterator over the futures, so
+the input list is gone. The future that failed is gone too, because `move-exception v0` overwrites the
+register that held it.
+
+So the retry has to be set up from the caller. `setFileListInfo` keeps `p1` (the list) and calls
+`executeFileCheck(p1)`; it can write that list into a new field first, and `executeFileCheck` can then
+read the field, re-enter once when a future fails, and return the second result instead of the partial
+one. Two fields: the input list, and a flag that stops a second retry. The flag has to be cleared when
+the dialog closes, or the next dialog inherits it.
+
+That is the whole change: one field write and a guarded recursive call. It is not large, but it is not
+a two-line patch either, and the version that looks like a two-line patch is the one that would
+silently recurse.
+
 ## Reading the copy path, for the next person
 
 `si/b` is the local-storage operation class. `f()` is the cross-storage write: it builds the
