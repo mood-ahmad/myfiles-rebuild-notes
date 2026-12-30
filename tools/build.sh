@@ -181,7 +181,8 @@ echo "== 1/7 patch AndroidManifest.xml =="
   --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG" \
   --version-code "$VERSION_CODE" --authority-map "$WORK/authority-map.json" \
   --unexport com.sec.android.app.myfiles.external.maintenancemode.MaintenanceModeReceiver \
-  --unexport com.sec.android.app.myfiles.presenter.receiver.CustomizationServiceReceiver
+  --unexport com.sec.android.app.myfiles.presenter.receiver.CustomizationServiceReceiver \
+  | tee "$WORK/patch-manifest.log"
 "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$WORK/AndroidManifest.xml" --old "$OLD_PKG" \
   --new "$NEW_PKG" --authority-map "$WORK/authority-map.json" \
   --exported-allowlist "$ROOT/tools/exported-allowlist.txt"
@@ -454,6 +455,10 @@ echo "       the manifest passed every check, and no authority the manifest rena
 echo "       survives in the tree or in a dex"
 
 echo
+if grep -q "^unexported " "$WORK/patch-manifest.log" 2>/dev/null; then
+  echo "components unexported in this build (see README, Feature matrix, for why):"
+  grep "^unexported " "$WORK/patch-manifest.log" | sed 's/^unexported /  /'
+fi
 echo "built $OUT ($(stat -c%s "$OUT") bytes)"
 echo "versionCode $VERSION_CODE"
 echo "md5 $(md5sum "$OUT" | cut -d' ' -f1)"

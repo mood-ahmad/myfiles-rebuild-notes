@@ -352,6 +352,23 @@ attribute count, dropped files, authority handling, transitions, verification st
 requirements, the manifest length rule, the versionCode rule and the repository's privacy
 state all now say what the code does.
 
+## Feature matrix
+
+What works, what does not, and why. A row marked disabled is a decision, not an oversight:
+re-enabling it needs the condition in the last column, not just a code change.
+
+| Feature | State | Why | What re-enabling needs |
+| --- | --- | --- | --- |
+| File browsing, delete, copy, move, rename, share | working | core paths, exercised on the device | - |
+| Trash, temp downloads, compress | working | paths now point at this app's own `/Android/data/com.moodahmad.filez.manager/` | - |
+| Samsung maintenance-mode media usage | disabled | `MaintenanceModeReceiver` is unexported. Samsung broadcasts to its own package or to holders of its signature; after the rename it has no way to know this app exists, so the integration is dead by identity, not by policy | a sender check in the receiver plus either a Samsung signature permission this package cannot hold, or a deliberate re-export with the exposure understood |
+| Samsung customization service (`PROVIDER_CHANGED`) | disabled | same reason: `CustomizationServiceReceiver` unexported, the sender is Samsung's Rubin provider and cannot reach a renamed package | same as above |
+| App update check against Galaxy Apps | disabled | `MenuAppUpdateChecker` returns early; the update path would install Samsung's package, not this one | a real update channel for this package |
+| Manage storage (Samsung AnalyzeStorage) | partly working | the app shows its own "not supported" screen. Samsung Settings' provider grants its permissions to Samsung-signed callers only, so the deep path cannot work | a Samsung signature, or a local implementation of the analysis |
+| Activity transitions | disabled | `setOverrideActivityTransition` does not exist in the device framework at this targetSdk and `overridePendingTransition` is a no-op | a framework API that exists on the target device |
+| Samsung search schema (`files_recent`, `files_cloud`) | working, in Samsung's namespace | the schema name is Samsung's, and the SCS provider may or may not accept a name that is not the caller's Samsung package; see Known limitations | a device test of a renamed schema |
+| Bixby app functions, app-icon-on-home, shortcuts | untested | the intents now resolve to this package, but nobody has exercised them on a device | the device check list in the release notes |
+
 ## Known limitations
 
 ### The Samsung search schema stays under Samsung's name
