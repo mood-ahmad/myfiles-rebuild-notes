@@ -175,7 +175,8 @@ echo "== 1/7 patch AndroidManifest.xml =="
 "$PYTHON" "$ROOT/tools/patch_manifest.py" --src "$BASE" \
   --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG" \
   --version-code "$VERSION_CODE" --authority-map "$WORK/authority-map.json"
-"$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$WORK/AndroidManifest.xml" --old "$OLD_PKG"
+"$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$WORK/AndroidManifest.xml" --old "$OLD_PKG" \
+  --new "$NEW_PKG" --authority-map "$WORK/authority-map.json"
 
 # ------------------------------------------------------------- 2. resources.arsc
 echo "== 2/7 patch resources.arsc =="
@@ -216,7 +217,8 @@ echo "   carrying the authority renames into the code"
 # "package:" Uri that still spells the old package resolves to Samsung's app or to
 # nothing. Only the sites listed in the tool move; the deliberate references stay.
 echo "   pointing the app's package references at the new package"
-"$PYTHON" "$ROOT/tools/patch_package_refs.py" --tree "$TREE" --rewrite
+"$PYTHON" "$ROOT/tools/patch_package_refs.py" --tree "$TREE" --rewrite \
+  --old "$OLD_PKG" --new "$NEW_PKG"
 
 # ------------------------------------------------------------- 5. dex
 echo "== 5/7 rebuild the dex =="
@@ -426,7 +428,7 @@ grep -E "^OK:" "$TREE_REPORT" || true
 #    names is declared in this manifest.
 REFS_REPORT=$WORK/verify-package-refs.txt
 if ! "$PYTHON" "$ROOT/tools/patch_package_refs.py" --tree "$TREE" \
-       --check --manifest "$WORK/AndroidManifest.xml" > "$REFS_REPORT" 2>&1; then
+       --check --manifest "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG" > "$REFS_REPORT" 2>&1; then
   grep -E "^FAIL|^error" "$REFS_REPORT" | sed 's/^/   /' || true
   echo "a package reference is in the wrong state" >> "$PROBLEMS"
 fi

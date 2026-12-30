@@ -24,6 +24,7 @@ import sys
 
 OLD = "com.sec.android.app.myfiles"
 NEW = "com.moodahmad.filez.manager"
+_DEFAULT_OLD = OLD
 
 COMPONENT = "Landroid/content/ComponentName;-><init>"
 SETCLASS = "Landroid/content/Intent;->setClassName"
@@ -149,20 +150,31 @@ def sites_in(path, old, anchor, window=None):
 
 
 def main():
+    # The tables are written against this app's names; a customised OLD_PKG/NEW_PKG has to
+    # be honoured, or the tool moves nothing and still reports OK.
+    global OLD, NEW
     ap = argparse.ArgumentParser()
     ap.add_argument("--tree", required=True)
     ap.add_argument("--rewrite", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--manifest", default=None)
+    ap.add_argument("--old", default=OLD, help="the package name being replaced")
+    ap.add_argument("--new", default=NEW, help="the package name to write")
     args = ap.parse_args()
     if not (args.rewrite or args.check):
         ap.error("give --rewrite or --check")
+    if args.old != OLD or args.new != NEW:
+        OLD, NEW = args.old, args.new
 
     problems = []
     moved = []
 
+    def fix(literal):
+        return literal.replace(_DEFAULT_OLD, OLD) if literal else literal
+
     for entry in MUST:
         rel, old, anchor, expected = entry[:4]
+        old = fix(old)
         window = entry[4] if len(entry) > 4 else 8
         path = os.path.join(args.tree, rel)
         if not os.path.exists(path):
@@ -226,6 +238,7 @@ def main():
         problems.append("old package in an authority-shaped literal, not listed: %s" % x)
 
     for rel, old, expected, why in KEEP:
+        old = fix(old)
         path = os.path.join(args.tree, rel)
         if not os.path.exists(path):
             problems.append("%s is missing" % rel)

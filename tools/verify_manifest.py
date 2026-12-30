@@ -18,6 +18,7 @@ Usage:
 """
 
 import argparse
+import json
 import struct
 import sys
 import zipfile
@@ -97,6 +98,8 @@ def main(argv=None):
     p.add_argument("--new", default="com.moodahmad.filez.manager",
                    help="the package name the manifest must carry")
     p.add_argument("--old", default="com.sec.android.app.myfiles")
+    p.add_argument("--authority-map", default=None,
+                   help="JSON from patch_manifest --authority-map: every old authority must be gone")
     p.add_argument("--expect-launcher", default=None, metavar="CLASS",
                    help="assert exactly one LAUNCHER intent-filter, owned by CLASS, "
                         "carrying android.intent.action.MAIN")
@@ -106,8 +109,18 @@ def main(argv=None):
     pool = axml.parse_pool(data, 8)
     strings = pool["strings"]
 
+    old_authorities = set()
+    if args.authority_map:
+        with open(args.authority_map) as f:
+            old_authorities = {o for o, _n in json.load(f)}
+
     def is_old(v):
         return v == args.old or v.startswith(args.old + ".")
+
+    def is_old_authority(v):
+        # A short authority such as "myfiles" does not start with the package name, so
+        # the package check above cannot see it. Compare against the rename map.
+        return v in old_authorities
 
     checked = 0
     bad = []
@@ -140,7 +153,7 @@ def main(argv=None):
                 checked += 1
                 parts = [x.strip() for x in value.split(";")]
                 for part in parts:
-                    if is_old(part):
+                    if is_old(part) or is_old_authority(part):
                         bad.append("%s@%s = %r" % (elem, attr, value))
                 # The installer reads rawValue, not the typed value: both must agree.
                 if raw_idx != 0xFFFFFFFF and raw_idx >= len(strings):
