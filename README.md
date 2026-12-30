@@ -48,7 +48,7 @@ a zipalign that cannot do it rather than producing an APK that dies on newer pho
 - JDK 17 or newer (the build refuses anything lower)
 - python3
 - `patch` (GNU patch)
-- Android build-tools 34.0.0 or newer, providing `zipalign`, `apksigner` and `dexdump`
+- Android build-tools 35.0.0 or newer, providing `zipalign` with `-P`, `apksigner` and `dexdump`
 - bash and the usual coreutils (`sed`, `grep`, `stat`, `md5sum`, `find`)
 
 No Gradle and no Android SDK build. apktool does compile resources into a throwaway
