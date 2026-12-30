@@ -96,6 +96,14 @@ else
   echo "   versionCode: $VERSION_CODE (from VERSION_CODE)"
 fi
 
+# A 16 KiB page device loads an uncompressed .so straight out of the APK, so the file
+# has to sit on a 16 KiB boundary. zipalign gained -P for that in build-tools 35.
+ZIPALIGN_USAGE=$("$BUILD_TOOLS/zipalign" 2>&1 || true)
+case "$ZIPALIGN_USAGE" in
+  *"-P <pagesize_kb>"*) ;;
+  *) die "$BUILD_TOOLS/zipalign cannot align to 16 KiB (no -P); use build-tools 35 or newer" ;;
+esac
+
 echo "== 0/7 preconditions =="
 echo "   base:        $BASE"
 echo "   java:        $("$JAVA" -version 2>&1 | head -1)"
@@ -217,7 +225,9 @@ PY
 
 # ------------------------------------------------------------- 7. align + sign
 echo "== 7/7 align and sign =="
-"$BUILD_TOOLS/zipalign" -p -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
+# -P 16 is the 16 KiB page size: with extractNativeLibs=false the loader maps the .so
+# directly, and a 4 KiB-aligned library cannot be loaded on a 16 KiB page device.
+"$BUILD_TOOLS/zipalign" -P 16 -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 # The passwords go through files, not argv: argv is readable from /proc by every
 # process of the same user while apksigner runs.
 umask 077
@@ -281,13 +291,37 @@ if extra_dex:
 libs = len([n for n in no if n.startswith('lib/')])
 print("   contents: %d entries, %d dex, %d native libraries, SEC-INF absent, old signatures absent"
       % (len(no), len(dexes), libs))
+# Every native library must sit on a 16 KiB boundary. A 4 KiB-aligned .so installs
+# fine and then fails to load on a 16 KiB page device, with no clue in the log.
+import struct
+raw = open(out, 'rb').read()
+so_bad = []
+for it in zo.infolist():
+    if not it.filename.endswith('.so') or it.compress_type != zipfile.ZIP_STORED:
+        continue
+    nlen, mlen = struct.unpack_from('<HH', raw, it.header_offset + 26)
+    data_off = it.header_offset + 30 + nlen + mlen
+    if data_off % 16384:
+        so_bad.append('%s at %d (%%16384 = %d)' % (it.filename, data_off, data_off % 16384))
+if so_bad:
+    problems.append('%d native libraries are not 16 KiB aligned: %s'
+                    % (len(so_bad), '; '.join(so_bad[:4])))
+else:
+    print("   native libraries: every uncompressed .so is 16 KiB aligned")
+
 for old_auth, _new in [tuple(x) for x in json.load(open(map_path))]:
     # A dex stores each string as its length, the MUTF-8 bytes, then a NUL, so this
     # matches the whole string entry and not the same letters inside a package name.
     needle = bytes([len(old_auth)]) + old_auth.encode() + b"\x00"
+    uri = b"content://" + old_auth.encode()
     for d in dexes:
-        if needle in zo.read(d):
+        blob = zo.read(d)
+        if needle in blob:
             problems.append('%s still contains the renamed authority %s' % (d, old_auth))
+        # "content://myfiles" also hides inside "content://myfilesCloud/...", so match
+        # the Uri only where the authority really ends: a slash or the string terminator.
+        if (uri + b"/") in blob or (uri + b"\x00") in blob:
+            problems.append('%s still carries a content:// Uri under %s' % (d, old_auth))
 with open(problem_path, 'a') as f:
     for p in problems:
         f.write(p + "\n")

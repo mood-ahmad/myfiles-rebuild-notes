@@ -109,6 +109,17 @@ name and the old provider authorities, so a grep against it reports a conflict t
 not exist. Grep the decoded tree the build produces (`build/tree`), or the built APK,
 never `tree/`.
 
+## Releasing
+
+Every build is published as a pre-release on this repo. Before uploading, run
+
+    tools/check-release.py --apk build/filemanager.apk --commit <tagged sha>
+
+It refuses when `versionCode - 1560303000` does not equal the number of commits at the
+tagged commit, which is the only signal that the file was built from something other
+than the commit the tag names. v0.2.4 shipped one commit early for exactly that reason;
+v0.2.5 onward are checked this way.
+
 ## Reproducibility
 
 `patch_arsc.py` reproduces the resource table that was fixed by hand, byte for byte:
