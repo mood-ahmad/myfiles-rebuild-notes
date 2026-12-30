@@ -12,9 +12,16 @@ can fail on a device the app was not built for:
 - **Samsung platform class**: a `com.samsung.*` or `com.sec.*` class that is not bundled in the
   APK. Present on Samsung devices, absent elsewhere; a missing class is `NoClassDefFoundError`.
 
-How this list was produced: every `.class` descriptor defined in the three smali roots is the
-set of classes the APK ships; every `invoke-*` in `com/sec/android/app/myfiles/**` whose target
-is outside that set is an external call, and the two filters above pick the risky ones.
+
+How this list was produced, and why the distinction matters: the set of classes the APK
+actually contains is every `.class` descriptor defined in the three smali roots; an external
+call is any `invoke-*` in `com/sec/android/app/myfiles/**` whose target is outside that set.
+That is what separates **bundled Samsung SDK code** - SpenPdfViewer, VexFwk, the hover-popup
+classes and the rest, which ship inside the APK and cannot go missing - from a **hidden
+platform API**, which is a member of a class the device provides. Only the second kind can
+fail at a call site. Counting "Samsung calls" without that split overstates the exposure by
+an order of magnitude, which is what happened in the room's "21 calls" figure: the 21 is right
+as distinct hidden framework members, and it is not 21 call sites.
 
 ## Hidden framework APIs (21)
 
@@ -57,6 +64,22 @@ is outside that set is an external call, and the two filters above pick the risk
 | `com.samsung.android.widget.SemTipPopup` | `setTargetPosition` | `(II)V` | 1 | `BubbleTipHelper.smali` |
 | `com.samsung.android.widget.SemTipPopup` | `show` | `(I)V` | 1 | `BubbleTipHelper.smali` |
 
+
+## Planned wrapper: the four that crash a first screen
+
+A reflective wrapper is only worth having if the fallback is real. Catching and doing nothing
+turns a crash into a wrong screen, which is worse because it is silent.
+
+| Member | Fallback when the member is blocked | What the user sees |
+| --- | --- | --- |
+| `Dialog.semSetAnchor` | set the dialog window's gravity and, where the caller passed a view, offset it from that view's screen position with `getLocationOnScreen` | the dialog appears in the same place, without Samsung's anchoring refinement |
+| `ViewGroup$MarginLayoutParams.semSetMarginsRelative` | `setMargins(left, top, right, bottom)` on the same layout params | identical margins; the only difference is RTL mirroring, which is lost on a right-to-left layout |
+| `TextView/Button.semSetButtonShapeEnabled` | nothing at the call site, and the button keeps its XML shape | a button without Samsung's one-UI shape; purely visual |
+| `UserHandle.semGetMyUserId` | `android.os.Process.myUserHandle()` and, if that is unavailable, user 0 | the provider answers for the current user instead of throwing |
+
+The wrapper is reflective, so a typo in a lookup name or a signature string is a permanent
+silent fallback. The build therefore checks every wrapped member's class name, method name and
+signature string against this inventory before it compiles: see `tools/check-hidden-api.py`.
 
 ## Priority by reachability and failure mode
 
