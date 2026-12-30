@@ -20,7 +20,10 @@ it, without needing Samsung's signature.
 - Files list loads; several parts of the UI are still missing or unstable.
 - Manage storage no longer crashes; the entry takes the app's own unsupported path.
 - Activity transitions are applied by the app itself.
-- Open question: an extra launcher icon appears after install (unresolved).
+- The three `androidx.test` invoker activities are removed from the manifest. They were
+  exported and each carried a LAUNCHER category, which is very likely where the extra
+  launcher icon came from; the built APK now reports exactly one launchable activity.
+  Not yet confirmed on the device.
 
 ## What is in here
 
@@ -31,7 +34,7 @@ it, without needing Samsung's signature.
 | `tools/patch_arsc.py` | renames the package inside `resources.arsc` |
 | `tools/build.sh` | the whole pipeline, original APK to signed APK |
 | `tools/verify_manifest.py` | checks that no permission or provider attribute still references the old package |
-| `patches/` | five smali patches, applied to the decoded tree with `patch -p1` |
+| `patches/` | five smali patches and `apply.sh`, which dry-runs them all first and then applies them in order |
 
 `tools/build.sh` needs files this repository does not ship: the original APK, apktool,
 and a signing keystore. `BASE` and `APKTOOL` have defaults; `KEYSTORE`, `KS_PASS`,
@@ -46,15 +49,15 @@ decodes its own tree, so no decoded or hand-patched file is needed.
    table.
 3. `apktool d` decodes the original APK, then the script sets `minSdkVersion` in
    `apktool.yml` (see below).
-4. Every patch in `patches/` is applied with `patch -p1`. A patch that does not apply
-   stops the build.
+4. `patches/apply.sh` dry-runs every patch first and stops if any of them does not
+   apply; then it applies them in order and stops at the first failure.
 5. `apktool b` rebuilds the dex. Resource compilation is not used: the APK is repacked
    from the original. The script checks that all three dex files exist, are non-empty
    and that `dexdump` parses each. Any failure other than the expected resource-compile
    one stops the build with apktool's real log.
 6. The original zip is repacked with the patched manifest, the patched table and the
-   rebuilt dex, dropping `SEC-INF/*`, the original signatures and two large unused
-   assets. Native libraries come from the original APK this way.
+   rebuilt dex, dropping `SEC-INF/*`, the original signatures and one redundant native
+   library (see "What is dropped" below). Everything else comes from the original APK.
 7. `zipalign -p -f 4`, then `apksigner sign`.
 
 Toolchain: JDK 17, apktool 2.11.1, Android build-tools 34+ (`zipalign`, `apksigner`,
@@ -85,6 +88,22 @@ because the string-pool rewrite keeps every resource offset valid.
 version from it and aborts with `dexVersion must be within [0, 999]` at the APK's real
 value (36). The APK's real `minSdkVersion`/`targetSdkVersion` (36/37) come from the
 patched manifest, so this only affects the dex header (dalvik 040).
+
+## What is dropped from the APK, and why
+
+- `SEC-INF/*` - Samsung's signed build metadata, which names the original package.
+- `META-INF/*.RSA`, `*.SF`, `*.MF` - the original signatures; the APK is re-signed.
+- `lib/arm64-v8a/libSPenONNXRuntime.so` (13 MB). The manifest declares
+  `<uses-native-library android:name="libSPenONNXRuntime.so" android:required="false"/>`,
+  so the platform provides it, and nothing in the dex loads it by name: the only
+  references to that string in the whole tree are that manifest line and the original
+  `META-INF` file list.
+
+Everything else stays, including
+`assets/pdfda/rtdetr_doclaynet_toc_v1.13.7_quant.ort.onnx` (6.0 MB):
+`com.samsung.android.sdk.pdf.SpenPdfAIModelLoader` references that path and copies it out
+of the assets at runtime, so dropping it would break the PDF table-of-contents model. It
+was dropped in earlier builds and is back from this build on.
 
 ## Identity patching: two bugs that cost hours
 
@@ -182,6 +201,26 @@ An outside static audit raised five points. What was done:
    original APK -> patched manifest -> patched table -> decode -> patches -> dex ->
    repack -> align -> sign, with every path a parameter.
 5. **The README recorded none of this.** This section, plus the caveats below.
+
+A third audit raised five more:
+
+8. **Test-only activities in the release manifest.** `patch_manifest.py` now removes the
+   three `androidx.test.core.app.InstrumentationActivityInvoker$*` activity elements and
+   their intent filters from the binary manifest, by cutting their chunk range and fixing
+   the file size. `--keep-test-activities` puts them back for a test build. The built APK
+   reports one launchable activity instead of four.
+9. **versionCode never changed.** `build.sh` writes a versionCode into the binary
+   manifest on every build. `VERSION_CODE` pins an exact value; unset means the base
+   APK's versionCode + 1, and the script prints which it used.
+10. **Dropped files were called "unused" without proof.** Checked, and the audit was
+    half right: the ONNX model asset is loaded at runtime by `SpenPdfAIModelLoader`, so
+    it is back; the native library is declared as a platform native library and is not
+    loaded by name anywhere, so it stays out.
+11. **No single patch applier.** `patches/apply.sh` dry-runs every patch first, then
+    applies them in order, stopping at the first failure.
+12. **Build hardening.** `build.sh` refuses to run on a JDK below 17, passes
+    `--ks-key-alias` explicitly, and `patch_manifest.py` fails hard on a provider
+    authority it cannot map instead of silently leaving it alone.
 
 A second audit raised two more:
 

@@ -44,6 +44,9 @@ OUT=${OUT:-$WORK/filemanager.apk}
 BUILD_TOOLS=${BUILD_TOOLS:-${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/34.0.0}
 JAVA=${JAVA:-java}
 PYTHON=${PYTHON:-python3}
+# versionCode for this build. Unset means "one more than the base APK's", so every
+# build installs over the previous one. Set VERSION_CODE to pin an exact value.
+VERSION_CODE=${VERSION_CODE:-}
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -62,6 +65,20 @@ for t in zipalign apksigner dexdump; do
   [ -x "$BUILD_TOOLS/$t" ] || die "$t not found in $BUILD_TOOLS (set BUILD_TOOLS)"
 done
 
+JAVA_MAJOR=$("$JAVA" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1)
+[ -n "$JAVA_MAJOR" ] || die "cannot determine the java version of $JAVA"
+[ "$JAVA_MAJOR" -ge 17 ] || die "JDK 17 or newer required (found $JAVA_MAJOR)"
+
+if [ -z "$VERSION_CODE" ]; then
+  CURRENT_CODE=$("$BUILD_TOOLS/aapt2" dump badging "$BASE" 2>/dev/null \
+    | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+  [ -n "$CURRENT_CODE" ] || die "cannot read versionCode from $BASE; set VERSION_CODE"
+  VERSION_CODE=$((CURRENT_CODE + 1))
+  echo "   versionCode: $VERSION_CODE (base $CURRENT_CODE + 1)"
+else
+  echo "   versionCode: $VERSION_CODE (from VERSION_CODE)"
+fi
+
 echo "== 0/7 preconditions =="
 echo "   base:        $BASE"
 echo "   java:        $("$JAVA" -version 2>&1 | head -1)"
@@ -73,7 +90,8 @@ LOG=$WORK/apktool-build.log
 # ------------------------------------------------------------- 1. manifest
 echo "== 1/7 patch AndroidManifest.xml =="
 "$PYTHON" "$ROOT/tools/patch_manifest.py" --src "$BASE" \
-  --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG"
+  --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG" \
+  --version-code "$VERSION_CODE"
 "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$WORK/AndroidManifest.xml" --old "$OLD_PKG"
 
 # ------------------------------------------------------------- 2. resources.arsc
@@ -103,17 +121,7 @@ echo "   apktool.yml minSdkVersion set to $DEX_API (dex header only)"
 
 # ------------------------------------------------------------- 4. patches
 echo "== 4/7 apply the smali patches =="
-shopt -s nullglob
-applied=0
-for p in "$PATCHES"/*.patch; do
-  if ! patch -p1 -d "$TREE" -i "$p" >"$WORK/patch.log" 2>&1; then
-    cat "$WORK/patch.log" >&2
-    die "patch failed: $(basename "$p")"
-  fi
-  echo "   $(basename "$p")"
-  applied=$((applied + 1))
-done
-[ "$applied" -gt 0 ] || die "no patches found in $PATCHES"
+"$ROOT/patches/apply.sh" "$TREE" "$PATCHES"
 
 # ------------------------------------------------------------- 5. dex
 echo "== 5/7 rebuild the dex =="
@@ -148,8 +156,11 @@ echo "== 6/7 repack from the original APK =="
   "$TREE/build/apk" "$WORK/unsigned.apk" <<'PY'
 import sys, zipfile, os
 orig, man, arsc, dexdir, out = sys.argv[1:6]
-drop = {'lib/arm64-v8a/libSPenONNXRuntime.so',
-        'assets/pdfda/rtdetr_doclaynet_toc_v1.13.7_quant.ort.onnx'}
+# Only the redundant copy of libSPenONNXRuntime.so is dropped: the manifest declares it
+# with <uses-native-library ... required="false">, so the platform provides it and
+# nothing in the dex loads it by name. The ONNX model asset stays: SpenPdfAIModelLoader
+# copies assets/pdfda/rtdetr_doclaynet_toc_v1.13.7_quant.ort.onnx at runtime.
+drop = {'lib/arm64-v8a/libSPenONNXRuntime.so'}
 dex = {n: open(os.path.join(dexdir, n), 'rb').read()
        for n in ('classes.dex', 'classes2.dex', 'classes3.dex')}
 man = open(man, 'rb').read()

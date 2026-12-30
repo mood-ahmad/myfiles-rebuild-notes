@@ -6,8 +6,10 @@ authorities, provider readPermission/writePermission, permission declarations
 (<permission>, <permission-group>, <permission-tree>), <uses-permission> and
 <uses-permission-sdk-23> names, and the android:permission attribute on components.
 Component class names (android:name on activity/service/receiver/provider/application)
-are deliberately left alone: they are real class names inside the APK. Every string attribute it rewrites is normalised in *both* places a binary XML
-stores a string value:
+are deliberately left alone: they are real class names inside the APK.
+
+Every string attribute it rewrites is normalised in *both* places a binary XML stores a
+string value:
 
   * the typed value (``data``), which is a string-pool index, and
   * the ``rawValue`` index, which Android's installer actually reads.
@@ -16,11 +18,13 @@ Patching only the typed value leaves the original package name in ``rawValue``, 
 ``pm install`` answers ``INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package
 com.sec.android.app.myfiles``.
 
+It also removes whole elements (test-only activities by default) and can set the
+manifest's versionCode.
+
 Usage:
     patch_manifest.py --src base.apk --out build/AndroidManifest.xml
-    patch_manifest.py --src base.apk --out out.xml --old old.pkg --new new.pkg
-
-``--src`` may be an APK (AndroidManifest.xml is read from the zip) or a raw AXML file.
+    patch_manifest.py --src base.apk --out out.xml --version-code 1560303001
+    patch_manifest.py --src base.apk --out out.xml --keep-test-activities
 """
 
 import argparse
@@ -31,8 +35,8 @@ import zipfile
 import axml
 
 RES_STRING_POOL = 0x0001
-RES_XML = 0x0003
-START = 0x0102
+RES_XML_START_ELEMENT = 0x0102
+RES_XML_END_ELEMENT = 0x0103
 
 # Authority / permission names that carry the old package prefix in a different shape
 # and therefore cannot be derived by prefix substitution.
@@ -54,6 +58,14 @@ PERMISSION_ELEMENTS = {
 # Components whose android:permission attribute names a permission.
 COMPONENT_ELEMENTS = {"activity", "service", "receiver", "provider"}
 
+# Test-only activities that ship in the release manifest, exported and each carrying a
+# LAUNCHER category (which is where the extra launcher icon comes from).
+DEFAULT_REMOVE = (
+    "androidx.test.core.app.InstrumentationActivityInvoker$BootstrapActivity",
+    "androidx.test.core.app.InstrumentationActivityInvoker$EmptyActivity",
+    "androidx.test.core.app.InstrumentationActivityInvoker$EmptyFloatingActivity",
+)
+
 ATTR_RAW = 8    # offset of rawValue inside a ResXMLTree_attribute
 ATTR_DATA = 16  # offset of the typed data value
 
@@ -66,6 +78,60 @@ def read_manifest(path):
         return f.read()
 
 
+def remove_elements(data, names):
+    """Remove every element whose name is in ``names``, with its whole subtree."""
+    pool = axml.parse_pool(data, 8)
+    strings = pool["strings"]
+    total = struct.unpack_from("<I", data, 4)[0]
+    cuts = []
+    pos = pool["end"]
+    while pos < total:
+        ctype, _hsz, csize = struct.unpack_from("<HHI", data, pos)
+        if csize <= 0:
+            raise SystemExit("error: bad chunk size at %d" % pos)
+        if ctype == RES_XML_START_ELEMENT:
+            name = strings[struct.unpack_from("<I", data, pos + 20)[0]]
+            # The class we match on is the element's android:name attribute.
+            acount = struct.unpack_from("<H", data, pos + 28)[0]
+            astart = struct.unpack_from("<H", data, pos + 24)[0]
+            value = None
+            for i in range(acount):
+                a = pos + 16 + astart + i * 20
+                _ns, aname, _raw, _vs, _r0, dtype, dval = struct.unpack_from(
+                    "<IIIHBBI", data, a)
+                if dtype == 0x03 and strings[aname] == "name":
+                    value = strings[dval]
+                    break
+            if name == "activity" and value in names:
+                depth = 1
+                p = pos + csize
+                while p < total and depth:
+                    t2, _h2, s2 = struct.unpack_from("<HHI", data, p)
+                    if t2 == RES_XML_START_ELEMENT:
+                        depth += 1
+                    elif t2 == RES_XML_END_ELEMENT:
+                        depth -= 1
+                    p += s2
+                if depth:
+                    raise SystemExit("error: unbalanced element %r" % name)
+                cuts.append((pos, p))
+                pos = p
+                continue
+        pos += csize
+
+    if not cuts:
+        return data, []
+
+    removed = []
+    out = bytearray(data)
+    for start, end in reversed(cuts):
+        removed.append((start, end))
+        del out[start:end]
+    struct.pack_into("<I", out, 4, struct.unpack_from("<I", out, 4)[0] - sum(
+        e - s for s, e in cuts))
+    return bytes(out), removed
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--src", required=True,
@@ -76,6 +142,13 @@ def main(argv=None):
                    help="package name to replace (default: %(default)s)")
     p.add_argument("--new", default="com.moodahmad.filez.manager",
                    help="replacement package name (default: %(default)s)")
+    p.add_argument("--version-code", type=int, default=None,
+                   help="write this versionCode into the manifest")
+    p.add_argument("--remove-activity", action="append", default=None,
+                   metavar="CLASS",
+                   help="remove this activity element entirely (repeatable)")
+    p.add_argument("--keep-test-activities", action="store_true",
+                   help="do not remove the androidx.test invoker activities")
     args = p.parse_args(argv)
 
     old, new = args.old, args.new
@@ -84,6 +157,10 @@ def main(argv=None):
               "(%d vs %d) so resource offsets stay valid" % (len(old), len(new)),
               file=sys.stderr)
         return 2
+
+    remove = list(args.remove_activity or [])
+    if not args.keep_test_activities:
+        remove += [n for n in DEFAULT_REMOVE if n not in remove]
 
     man = bytearray(read_manifest(args.src))
     pool = axml.parse_pool(bytes(man), 8)
@@ -99,6 +176,7 @@ def main(argv=None):
         return None
 
     patches = []  # (offset, new_string_index)
+    int_patches = []  # (offset, value)
     new_strings = []
     index_of = {}
 
@@ -116,9 +194,18 @@ def main(argv=None):
             a = off + 16 + astart + i * 20
             _ns, name, _raw, _vsize, _res0, dtype, dval = struct.unpack_from(
                 "<IIIHBBI", man, a)
-            if dtype != 0x03:  # only string attributes
-                continue
             attr = strings[name]
+
+            if elem == "manifest" and attr == "versionCode" and args.version_code:
+                if dtype != 0x10:
+                    print("error: versionCode is not a decimal int (dtype 0x%02x)" % dtype,
+                          file=sys.stderr)
+                    return 2
+                int_patches.append((a + ATTR_DATA, args.version_code))
+                continue
+
+            if dtype != 0x03:  # only string attributes below here
+                continue
             value = strings[dval]
             target = None
             if elem == "manifest" and attr == "package":
@@ -126,8 +213,11 @@ def main(argv=None):
             elif elem == "provider" and attr == "authorities":
                 parts = [x.strip() for x in value.split(";")]
                 renamed = [rename(x) for x in parts]
-                if all(renamed):
-                    target = ";".join(renamed)
+                if not all(renamed):
+                    print("error: provider authority %r has no mapping; add it to "
+                          "AUTH_MAP or the rename rules" % value, file=sys.stderr)
+                    return 2
+                target = ";".join(renamed)
             elif elem == "provider" and attr in ("readPermission", "writePermission"):
                 # The provider's own permission gates, which name our permissions.
                 target = rename(value)
@@ -153,13 +243,21 @@ def main(argv=None):
     out += man[pool["end"]:]
     for off_new, idx in patches:
         struct.pack_into("<I", out, off_new + delta, idx)
+    for off_new, value in int_patches:
+        struct.pack_into("<I", out, off_new + delta, value)
+
+    out, removed = remove_elements(bytes(out), set(remove))
+    for start, end in removed:
+        print("removed element at %d (%d bytes)" % (start, end - start))
 
     with open(args.out, "wb") as f:
         f.write(out)
 
     print("patches: %d (%d attributes, typed + raw), new strings: %d, delta: %d"
           % (len(patches) // 2, len(patches) // 2, len(new_strings), delta))
-    print("wrote %s" % args.out)
+    if args.version_code:
+        print("versionCode set to %d" % args.version_code)
+    print("wrote %s (%d bytes)" % (args.out, len(out)))
     return 0
 
 
