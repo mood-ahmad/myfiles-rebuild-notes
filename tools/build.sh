@@ -179,9 +179,12 @@ LOG=$WORK/apktool-build.log
 echo "== 1/7 patch AndroidManifest.xml =="
 "$PYTHON" "$ROOT/tools/patch_manifest.py" --src "$BASE" \
   --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG" \
-  --version-code "$VERSION_CODE" --authority-map "$WORK/authority-map.json"
+  --version-code "$VERSION_CODE" --authority-map "$WORK/authority-map.json" \
+  --unexport com.sec.android.app.myfiles.external.maintenancemode.MaintenanceModeReceiver \
+  --unexport com.sec.android.app.myfiles.presenter.receiver.CustomizationServiceReceiver
 "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$WORK/AndroidManifest.xml" --old "$OLD_PKG" \
-  --new "$NEW_PKG" --authority-map "$WORK/authority-map.json"
+  --new "$NEW_PKG" --authority-map "$WORK/authority-map.json" \
+  --exported-allowlist "$ROOT/tools/exported-allowlist.txt"
 
 # ------------------------------------------------------------- 2. resources.arsc
 echo "== 2/7 patch resources.arsc =="
@@ -339,7 +342,7 @@ PROBLEMS=$WORK/verify-problems.txt
 #    and the launcher entry.
 MANIFEST_REPORT=$WORK/verify-manifest.txt
 if ! "$PYTHON" "$ROOT/tools/verify_manifest.py" --src "$OUT" --old "$OLD_PKG" \
-       --new "$NEW_PKG" \
+       --new "$NEW_PKG" --exported-allowlist "$ROOT/tools/exported-allowlist.txt" \
        --expect-launcher "$MAIN_ACTIVITY" > "$MANIFEST_REPORT" 2>&1; then
   echo "the manifest did not pass verify_manifest.py (see above)" >> "$PROBLEMS"
 fi

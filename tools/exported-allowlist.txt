@@ -1,0 +1,18 @@
+# Components that are exported without a permission, and why. Anything exported without a
+# permission and not named here fails the build.
+com.sec.android.app.myfiles.ui.MainActivity | the launcher entry
+com.sec.android.app.myfiles.ui.MultiInstanceLaunchActivity | task entry point the system and other apps use
+com.sec.android.app.myfiles.ui.SettingsActivity | settings screen other apps open by intent
+com.sec.android.app.myfiles.ui.settings.PermissionNoticeActivity | permission notice reached from a notification
+com.sec.android.app.myfiles.ui.PickerActivity | file picker other apps start with ACTION_GET_CONTENT
+com.sec.android.app.myfiles.ui.ManageStorageActivity | opened from the system storage settings
+com.sec.android.app.myfiles.ui.DetailsActivity | details view other apps open
+com.sec.android.app.myfiles.external.providers.MyFilesProvider | document provider the picker and other apps read
+com.sec.android.app.myfiles.presenter.providers.MeridianProvider | Samsung SDK provider, addressed by authority
+com.sec.android.app.myfiles.external.maintenancemode.MaintenanceModeMediaUsageProvider | Samsung maintenance-mode provider, addressed by authority
+com.sec.android.app.myfiles.external.providers.SearchCraftTestProvider | Samsung search test provider, addressed by authority
+com.sec.android.app.myfiles.external.providers.KeywordCraftTestProvider | Samsung search test provider, addressed by authority
+com.sec.android.app.myfiles.presenter.receiver.AccountRemovedReceiver | ACCOUNT_REMOVED is a protected broadcast; only the system sends it
+com.microsoft.identity.client.BrowserTabActivity | MSAL redirect activity, must be reachable from the browser
+com.microsoft.identity.client.CurrentTaskBrowserTabActivity | MSAL redirect activity, must be reachable from the browser
+com.samsung.android.sdk.bixby2.provider.CapsuleProvider | Bixby capsule provider, addressed by authority

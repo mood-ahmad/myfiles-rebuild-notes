@@ -98,6 +98,8 @@ def main(argv=None):
     p.add_argument("--new", default="com.moodahmad.filez.manager",
                    help="the package name the manifest must carry")
     p.add_argument("--old", default="com.sec.android.app.myfiles")
+    p.add_argument("--exported-allowlist", default=None,
+                   help="components allowed to be exported without a permission, one per line")
     p.add_argument("--authority-map", default=None,
                    help="JSON from patch_manifest --authority-map: every old authority must be gone")
     p.add_argument("--expect-launcher", default=None, metavar="CLASS",
@@ -108,6 +110,13 @@ def main(argv=None):
     data = read_manifest(args.src)
     pool = axml.parse_pool(data, 8)
     strings = pool["strings"]
+
+    allowed_exported = set()
+    if args.exported_allowlist:
+        for line in open(args.exported_allowlist):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                allowed_exported.add(line.split("|")[0].strip())
 
     old_authorities = set()
     if args.authority_map:
@@ -128,6 +137,23 @@ def main(argv=None):
 
     for off, name_idx, _attrs in axml.walk(data, pool):
         elem = strings[name_idx]
+        if elem in ("receiver", "service", "activity", "provider", "activity-alias"):
+            _cnt = struct.unpack_from("<H", data, off + 28)[0]
+            _start = struct.unpack_from("<H", data, off + 24)[0]
+            _name = _exported = _perm = None
+            for _i in range(_cnt):
+                _a = off + 16 + _start + _i * 20
+                _an = strings[struct.unpack_from("<I", data, _a + 4)[0]]
+                _dv = struct.unpack_from("<I", data, _a + 16)[0]
+                if _an == "name":
+                    _name = strings[_dv]
+                elif _an == "exported":
+                    _exported = bool(_dv)
+                elif _an == "permission":
+                    _perm = strings[_dv]
+            if _exported and not _perm and _name not in allowed_exported:
+                bad.append("%s %s is exported without a permission and is not in the allowlist"
+                           % (elem, _name))
         acount = struct.unpack_from("<H", data, off + 28)[0]
         astart = struct.unpack_from("<H", data, off + 24)[0]
         for i in range(acount):

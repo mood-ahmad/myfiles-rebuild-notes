@@ -236,6 +236,8 @@ def main(argv=None):
                    help="remove this activity element entirely (repeatable)")
     p.add_argument("--keep-test-activities", action="store_true",
                    help="do not remove the androidx.test invoker activities")
+    p.add_argument("--unexport", action="append", default=None, metavar="CLASS",
+                   help="set android:exported=false on this component")
     p.add_argument("--authority-map", default=None,
                    help="write the provider authority renames as JSON, for "
                         "patch_authorities.py")
@@ -292,6 +294,9 @@ def main(argv=None):
                 "<IIIHBBI", man, a)
             attr = strings[name]
 
+            if (args.unexport and elem in ("receiver", "service", "activity", "provider")
+                    and attr == "exported"):
+                continue  # handled below, once the component's name is known
             if elem == "manifest" and attr == "versionCode" and args.version_code:
                 if dtype != 0x10:
                     print("error: versionCode is not a decimal int (dtype 0x%02x)" % dtype,
@@ -338,6 +343,32 @@ def main(argv=None):
                 idx = add(target)
                 patches.append((a + ATTR_DATA, idx))  # typed value
                 patches.append((a + ATTR_RAW, idx))   # raw value, read by the installer
+
+    if args.unexport:
+        wanted = set(args.unexport)
+        for off, name_idx, _attrs in axml.walk(bytes(man), pool):
+            elem = strings[name_idx]
+            if elem not in ("receiver", "service", "activity", "provider"):
+                continue
+            cnt = struct.unpack_from("<H", man, off + 28)[0]
+            start = struct.unpack_from("<H", man, off + 24)[0]
+            comp_name = None
+            exported_at = None
+            for i in range(cnt):
+                a = off + 16 + start + i * 20
+                attr = strings[struct.unpack_from("<I", man, a + 4)[0]]
+                dval = struct.unpack_from("<I", man, a + 16)[0]
+                if attr == "name":
+                    comp_name = strings[dval]
+                elif attr == "exported":
+                    exported_at = a
+            if comp_name in wanted:
+                if exported_at is None:
+                    print("warning: %s has no android:exported to turn off" % comp_name,
+                          file=sys.stderr)
+                else:
+                    int_patches.append((exported_at + ATTR_DATA, 0))
+                    print("unexported %s" % comp_name)
 
     new_pool = axml.build_pool(pool, strings + new_strings)
     delta = len(new_pool) - pool["size"]
