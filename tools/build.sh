@@ -44,9 +44,11 @@ OUT=${OUT:-$WORK/filemanager.apk}
 BUILD_TOOLS=${BUILD_TOOLS:-${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/34.0.0}
 JAVA=${JAVA:-java}
 PYTHON=${PYTHON:-python3}
-# versionCode for this build. Unset means "one more than the base APK's", so every
-# build installs over the previous one. Set VERSION_CODE to pin an exact value.
+# versionCode for this build. Unset means "one more than the value in version-code.txt",
+# which is written back, so every build installs over the previous one. Set VERSION_CODE
+# to pin an exact value.
 VERSION_CODE=${VERSION_CODE:-}
+VERSION_FILE=${VERSION_FILE:-$ROOT/version-code.txt}
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -70,12 +72,18 @@ JAVA_MAJOR=$("$JAVA" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | h
 [ "$JAVA_MAJOR" -ge 17 ] || die "JDK 17 or newer required (found $JAVA_MAJOR)"
 
 if [ -z "$VERSION_CODE" ]; then
-  CURRENT_CODE=$("$BUILD_TOOLS/aapt2" dump badging "$BASE" 2>/dev/null \
-    | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
-  [ -n "$CURRENT_CODE" ] || die "cannot read versionCode from $BASE; set VERSION_CODE"
+  if [ -f "$VERSION_FILE" ]; then
+    CURRENT_CODE=$(tr -dc '0-9' < "$VERSION_FILE")
+  else
+    CURRENT_CODE=$("$BUILD_TOOLS/aapt2" dump badging "$BASE" 2>/dev/null \
+      | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+  fi
+  [ -n "$CURRENT_CODE" ] || die "no versionCode in $VERSION_FILE and none in $BASE; set VERSION_CODE"
   VERSION_CODE=$((CURRENT_CODE + 1))
-  echo "   versionCode: $VERSION_CODE (base $CURRENT_CODE + 1)"
+  printf '%s\n' "$VERSION_CODE" > "$VERSION_FILE"
+  echo "   versionCode: $VERSION_CODE (bumped from $CURRENT_CODE; commit $VERSION_FILE)"
 else
+  printf '%s\n' "$VERSION_CODE" > "$VERSION_FILE"
   echo "   versionCode: $VERSION_CODE (from VERSION_CODE)"
 fi
 
@@ -134,7 +142,7 @@ if [ "$rc" -ne 0 ]; then
   # Resource compilation is expected to fail here: the APK is repacked from the
   # original, so only the dex output of this step is used. Anything else is a real
   # failure and stops the build with the actual log.
-  if grep -qiE "aapt2|resources|res/|AndroidManifest" "$LOG"; then
+  if grep -qiE "failed linking|adaptive-icon|aapt2: error" "$LOG"; then
     echo "   resource compilation failed (expected, the APK is repacked from the original):"
     grep -iE "aapt2|error|exception" "$LOG" | head -5 | sed 's/^/     /'
   else
@@ -156,11 +164,11 @@ echo "== 6/7 repack from the original APK =="
   "$TREE/build/apk" "$WORK/unsigned.apk" <<'PY'
 import sys, zipfile, os
 orig, man, arsc, dexdir, out = sys.argv[1:6]
-# Only the redundant copy of libSPenONNXRuntime.so is dropped: the manifest declares it
-# with <uses-native-library ... required="false">, so the platform provides it and
-# nothing in the dex loads it by name. The ONNX model asset stays: SpenPdfAIModelLoader
-# copies assets/pdfda/rtdetr_doclaynet_toc_v1.13.7_quant.ort.onnx at runtime.
-drop = {'lib/arm64-v8a/libSPenONNXRuntime.so'}
+# Nothing but Samsung's own metadata and signatures is dropped. libSPenONNXRuntime.so
+# stays: a native library can be dlopen'd by another .so (libSPenPDFDocumentAnalyzer.so
+# ships next to it), which a smali grep cannot see, so removing it was a
+# UnsatisfiedLinkError waiting to happen. 13 MB is the cheaper price.
+drop = set()
 dex = {n: open(os.path.join(dexdir, n), 'rb').read()
        for n in ('classes.dex', 'classes2.dex', 'classes3.dex')}
 man = open(man, 'rb').read()

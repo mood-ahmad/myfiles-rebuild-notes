@@ -46,8 +46,13 @@ DEFAULT_AUTH_MAP = {
     "myfilesSupportMaintenanceMode": "mYfilesSupportMaintenanceMode",
     "MyFilesKeywordCraftTest": "MFilesKeywordCraftTest2",
     "MyFilesSearchCraftTest": "MFilesSearchCraftTest2",
-    "com.samsung.android.sdk.ocr.resourcemanager":
-        "com.samsung.android.sdk.ocr.resourcemanagex",
+}
+
+# Authorities that belong to a third-party SDK, not to us. They are only *queried* here
+# (a <queries><provider> entry), so renaming them would break the SDK's provider
+# resolution: leave them exactly as they are.
+KEEP_AUTHORITIES = {
+    "com.samsung.android.sdk.ocr.resourcemanager",
 }
 
 # Elements whose android:name is a permission name we own.
@@ -212,10 +217,13 @@ def main(argv=None):
                 target = new
             elif elem == "provider" and attr == "authorities":
                 parts = [x.strip() for x in value.split(";")]
+                if all(x in KEEP_AUTHORITIES for x in parts):
+                    continue  # a third-party SDK's own authority, left untouched
                 renamed = [rename(x) for x in parts]
                 if not all(renamed):
                     print("error: provider authority %r has no mapping; add it to "
-                          "AUTH_MAP or the rename rules" % value, file=sys.stderr)
+                          "AUTH_MAP, KEEP_AUTHORITIES, or the rename rules" % value,
+                          file=sys.stderr)
                     return 2
                 target = ";".join(renamed)
             elif elem == "provider" and attr in ("readPermission", "writePermission"):
