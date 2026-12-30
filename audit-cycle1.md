@@ -187,3 +187,11 @@ whether the fix is to call the same thing the resume path calls, or to send the 
 from the operation completion. The first is smaller and reuses a path the app already exercises.
 
 No patch, no build. The fix waits on that read.
+
+Correction to the entry above, made before the next read rather than after a patch: `HomePage.onResume`
+does not ask for a refresh. It fetches `SparseArray.get(0x12f)` and discards the result
+(`HomePage.smali:1875-1881`), and a `get` on a plain `android.util.SparseArray` has no side effect. So
+the resume path is a lookup, not a repaint, and the earlier sentence in this file that treated it as
+the refresh is wrong. What the home counters actually read from is `ok/o` (`b(II)`, `c()`, `d(I)`),
+reached through `ok/m` callback objects that `ok/o`'s own constructor creates; the next read is who
+invokes those callbacks after an operation completes. Nothing has been patched on this item.
