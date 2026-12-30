@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/smali_classes3/com/sec/android/app/myfiles/ui/compat/HiddenApiCompat.smali
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,371 @@
 +.class public final Lcom/sec/android/app/myfiles/ui/compat/HiddenApiCompat;
 +.super Ljava/lang/Object;
 +.source "HiddenApiCompat.java"
@@ -317,6 +317,61 @@
 +
 +    return v0
 +.end method
++
++# The same value, for a provider call: there the user that matters is the caller's, not ours. A
++# provider can be entered from another user, so answering with our own user id would describe the
++# wrong user - less obviously wrong than answering 0, and just as wrong.
++.method public static semGetCallingUserId()I
++    .locals 3
++
++    :try_start_0
++    const-class v0, Landroid/os/UserHandle;
++
++    const-string v1, "semGetMyUserId"
++
++    const/4 v2, 0x0
++
++    check-cast v2, [Ljava/lang/Class;
++
++    invoke-virtual {v0, v1, v2}, Ljava/lang/Class;->getDeclaredMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
++
++    move-result-object v0
++
++    const/4 v1, 0x0
++
++    check-cast v1, [Ljava/lang/Object;
++
++    invoke-virtual {v0, v1, v1}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
++
++    move-result-object v0
++
++    check-cast v0, Ljava/lang/Integer;
++
++    invoke-virtual {v0}, Ljava/lang/Integer;->intValue()I
++
++    move-result v0
++    :try_end_0
++    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
++
++    return v0
++
++    :catch_0
++    move-exception v0
++
++    const-string v0, "semGetMyUserId unavailable in a provider; using the calling uid's user id"
++
++    invoke-static {v0}, Lcom/sec/android/app/myfiles/ui/compat/HiddenApiCompat;->fail(Ljava/lang/String;)V
++
++    invoke-static {}, Landroid/os/Binder;->getCallingUid()I
++
++    move-result v0
++
++    const v1, 0x186a0
++
++    div-int/2addr v0, v1
++
++    return v0
++.end method
 --- a/smali_classes3/com/sec/android/app/myfiles/ui/dialog/DialogUtils.smali
 +++ b/smali_classes3/com/sec/android/app/myfiles/ui/dialog/DialogUtils.smali
 @@ -209,7 +209,7 @@
@@ -535,7 +590,7 @@
      move-result-object v0
  
 -    invoke-static {}, Landroid/os/UserHandle;->semGetMyUserId()I
-+    invoke-static {}, Lcom/sec/android/app/myfiles/ui/compat/HiddenApiCompat;->semGetMyUserId()I
++    invoke-static {}, Lcom/sec/android/app/myfiles/ui/compat/HiddenApiCompat;->semGetCallingUserId()I
  
      move-result v1
  
@@ -546,7 +601,7 @@
      if-nez v6, :cond_0
  
 -    invoke-static {}, Landroid/os/UserHandle;->semGetMyUserId()I
-+    invoke-static {}, Lcom/sec/android/app/myfiles/ui/compat/HiddenApiCompat;->semGetMyUserId()I
++    invoke-static {}, Lcom/sec/android/app/myfiles/ui/compat/HiddenApiCompat;->semGetCallingUserId()I
  
      move-result v0
  
