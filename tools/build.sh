@@ -1,60 +1,143 @@
 #!/usr/bin/env bash
-# Build com.moodahmad.filez.manager from this repo.
+# End-to-end build of com.moodahmad.filez.manager from the original Samsung APK.
 #
-# Prerequisites:
-#   - JDK 17 (apktool 2.11)
-#   - python3
-#   - Android build-tools with zipalign + apksigner
+#   original APK
+#     -> patch_manifest.py      (package/authorities/permissions, typed + raw)
+#     -> patch_arsc.py          (package name inside resources.arsc)
+#     -> apktool d              (decode to build/tree)
+#     -> patch -p1              (the smali patches)
+#     -> apktool b              (dex only; resource compilation is not used)
+#     -> repack                 (original zip + patched manifest/arsc/dex)
+#     -> zipalign, apksigner
+#
+# Nothing is taken from a hand-made file: every input is the original APK plus the
+# scripts and patches in this repository.
+#
+# Prerequisites: JDK 17, python3, Android build-tools with zipalign, apksigner and
+# dexdump.
 #
 # Usage:
 #   ./tools/build.sh
-#   BUILD_TOOLS=/opt/android/build-tools/34.0.0 ./tools/build.sh
+#   BASE=/path/to/base.apk BUILD_TOOLS=/opt/build-tools/34.0.0 ./tools/build.sh
 #
-# Output: build/filemanager.apk
+# Every path can be overridden by an environment variable; the defaults are below.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
-APKTOOL="$ROOT/tools/apktool.jar"
-BASE="$ROOT/base/myfiles-15.6.03.3.apk"
-TREE="$ROOT/tree"
-MAN="$ROOT/resources/AndroidManifest.xml"
-ARSC="$ROOT/resources/resources.arsc"
-KS="$ROOT/keystore/filemanager-debug.keystore"
-OUT="$ROOT/build/filemanager.apk"
-BUILD_TOOLS="${BUILD_TOOLS:-${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/34.0.0}"
-
-for f in "$APKTOOL" "$BASE" "$MAN" "$ARSC" "$KS"; do
-  [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }
-done
-command -v python3 >/dev/null || { echo "python3 not found" >&2; exit 1; }
-[ -x "$BUILD_TOOLS/zipalign" ] || { echo "zipalign not found in $BUILD_TOOLS (set BUILD_TOOLS)" >&2; exit 1; }
-[ -x "$BUILD_TOOLS/apksigner" ] || { echo "apksigner not found in $BUILD_TOOLS (set BUILD_TOOLS)" >&2; exit 1; }
-
+BASE=${BASE:-$ROOT/base/myfiles-15.6.03.3.apk}
+APKTOOL=${APKTOOL:-$ROOT/tools/apktool.jar}
+OLD_PKG=${OLD_PKG:-com.sec.android.app.myfiles}
+NEW_PKG=${NEW_PKG:-com.moodahmad.filez.manager}
+PATCHES=${PATCHES:-$ROOT/patches}
+KS=${KEYSTORE:-$ROOT/keystore/filemanager-debug.keystore}
+KS_PASS=${KS_PASS:-android}
+KEY_ALIAS=${KEY_ALIAS:-dbg}
+KEY_PASS=${KEY_PASS:-android}
+WORK=${WORK:-$ROOT/build}
+TREE=${TREE:-$WORK/tree}
+OUT=${OUT:-$WORK/filemanager.apk}
+BUILD_TOOLS=${BUILD_TOOLS:-${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/34.0.0}
 JAVA=${JAVA:-java}
-echo "java: $("$JAVA" -version 2>&1 | head -1)"
+PYTHON=${PYTHON:-python3}
 
-mkdir -p "$ROOT/build"
-WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+die() { echo "error: $*" >&2; exit 1; }
 
-echo "== 1/3 rebuild dex from tree/ =="
-rm -rf "$TREE/build"
-# apktool also recompiles resources here; that APK is thrown away, because step 2
-# repacks the base APK with the patched resources.arsc. If resource compilation
-# fails (aapt2 rejecting '$' in decoded file names), the smali step has already
-# written the dex files, so the build continues.
-"$JAVA" -jar "$APKTOOL" b "$TREE" -o "$WORK/rebuild.apk" || true
-for d in classes.dex classes2.dex classes3.dex; do
-  [ -f "$TREE/build/apk/$d" ] || { echo "dex rebuild did not produce $d" >&2; exit 1; }
+# ---------------------------------------------------------------- preconditions
+[ -f "$BASE" ] || die "base APK not found: $BASE (set BASE)"
+[ -f "$APKTOOL" ] || die "apktool not found: $APKTOOL (set APKTOOL)"
+[ -f "$KS" ] || die "keystore not found: $KS (set KEYSTORE)"
+[ -d "$PATCHES" ] || die "patch directory not found: $PATCHES"
+command -v "$PYTHON" >/dev/null || die "python3 not found"
+command -v patch >/dev/null || die "patch not found"
+for t in zipalign apksigner dexdump; do
+  [ -x "$BUILD_TOOLS/$t" ] || die "$t not found in $BUILD_TOOLS (set BUILD_TOOLS)"
 done
 
-echo "== 2/3 repack from the base APK =="
-# Everything comes from the original APK except the manifest, the resource
-# table and the three dex files. Native libs are restored from the base APK
-# this way, which is why tree/lib is not in the repo.
-python3 - "$BASE" "$MAN" "$ARSC" "$TREE/build/apk" "$WORK/unsigned.apk" <<'PY'
+echo "== 0/7 preconditions =="
+echo "   base:        $BASE"
+echo "   java:        $("$JAVA" -version 2>&1 | head -1)"
+echo "   build-tools: $BUILD_TOOLS"
+
+mkdir -p "$WORK"
+LOG=$WORK/apktool-build.log
+
+# ------------------------------------------------------------- 1. manifest
+echo "== 1/7 patch AndroidManifest.xml =="
+"$PYTHON" "$ROOT/tools/patch_manifest.py" --src "$BASE" \
+  --out "$WORK/AndroidManifest.xml" --old "$OLD_PKG" --new "$NEW_PKG"
+
+# ------------------------------------------------------------- 2. resources.arsc
+echo "== 2/7 patch resources.arsc =="
+"$PYTHON" "$ROOT/tools/patch_arsc.py" --src "$BASE" \
+  --out "$WORK/resources.arsc" --old "$OLD_PKG" --new "$NEW_PKG"
+
+# ------------------------------------------------------------- 3. decode
+echo "== 3/7 decode the base APK =="
+rm -rf "$TREE"
+"$JAVA" -jar "$APKTOOL" d -f "$BASE" -o "$TREE" >"$WORK/apktool-decode.log" 2>&1 \
+  || { cat "$WORK/apktool-decode.log" >&2; die "apktool decode failed"; }
+[ -f "$TREE/apktool.yml" ] || die "decode produced no apktool.yml"
+echo "   decoded $(find "$TREE" -type f | wc -l) files"
+
+# apktool 2.11.1 derives the dex version from apktool.yml's minSdkVersion and aborts
+# with "dexVersion must be within [0, 999]" when it is 36 (the APK's real value).
+# The APK's real minSdk/targetSdk come from the patched AndroidManifest.xml, so this
+# only steers the dex header.
+DEX_API=${DEX_API:-33}
+if grep -qE '^  minSdkVersion: ' "$TREE/apktool.yml"; then
+  sed -i -E "s/^  minSdkVersion: .*/  minSdkVersion: $DEX_API/" "$TREE/apktool.yml"
+else
+  die "no sdkInfo.minSdkVersion in apktool.yml"
+fi
+echo "   apktool.yml minSdkVersion set to $DEX_API (dex header only)"
+
+# ------------------------------------------------------------- 4. patches
+echo "== 4/7 apply the smali patches =="
+shopt -s nullglob
+applied=0
+for p in "$PATCHES"/*.patch; do
+  if ! patch -p1 -d "$TREE" -i "$p" >"$WORK/patch.log" 2>&1; then
+    cat "$WORK/patch.log" >&2
+    die "patch failed: $(basename "$p")"
+  fi
+  echo "   $(basename "$p")"
+  applied=$((applied + 1))
+done
+[ "$applied" -gt 0 ] || die "no patches found in $PATCHES"
+
+# ------------------------------------------------------------- 5. dex
+echo "== 5/7 rebuild the dex =="
+rm -rf "$TREE/build"
+set +e
+"$JAVA" -jar "$APKTOOL" b "$TREE" -o "$WORK/rebuild.apk" >"$LOG" 2>&1
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+  # Resource compilation is expected to fail here: the APK is repacked from the
+  # original, so only the dex output of this step is used. Anything else is a real
+  # failure and stops the build with the actual log.
+  if grep -qiE "aapt2|resources|res/|AndroidManifest" "$LOG"; then
+    echo "   resource compilation failed (expected, the APK is repacked from the original):"
+    grep -iE "aapt2|error|exception" "$LOG" | head -5 | sed 's/^/     /'
+  else
+    cat "$LOG" >&2
+    die "apktool build failed and this is not a resource-compile failure"
+  fi
+fi
+for d in classes.dex classes2.dex classes3.dex; do
+  f=$TREE/build/apk/$d
+  [ -f "$f" ] || die "dex rebuild produced no $d"
+  [ -s "$f" ] || die "dex rebuild produced an empty $d"
+  "$BUILD_TOOLS/dexdump" -f "$f" >/dev/null 2>&1 || die "dexdump cannot parse $d"
+  echo "   $d $(stat -c%s "$f") bytes, dexdump ok"
+done
+
+# ------------------------------------------------------------- 6. repack
+echo "== 6/7 repack from the original APK =="
+"$PYTHON" - "$BASE" "$WORK/AndroidManifest.xml" "$WORK/resources.arsc" \
+  "$TREE/build/apk" "$WORK/unsigned.apk" <<'PY'
 import sys, zipfile, os
 orig, man, arsc, dexdir, out = sys.argv[1:6]
 drop = {'lib/arm64-v8a/libSPenONNXRuntime.so',
@@ -82,10 +165,14 @@ with zipfile.ZipFile(out, 'w') as zout:
         zout.writestr(zi, data)
 PY
 
-echo "== 3/3 align + sign =="
+# ------------------------------------------------------------- 7. align + sign
+echo "== 7/7 align and sign =="
 "$BUILD_TOOLS/zipalign" -p -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
-"$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
+"$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
+  --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
   --out "$OUT" "$WORK/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | head -3
 
+echo
 echo "built $OUT ($(stat -c%s "$OUT") bytes)"
+echo "md5 $(md5sum "$OUT" | cut -d' ' -f1)"

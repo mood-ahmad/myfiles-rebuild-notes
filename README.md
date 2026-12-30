@@ -7,6 +7,9 @@ Samsung's files, and publishing them would be redistribution. What is here is ou
 work: the scripts, the smali patches and the notes needed to reproduce the changes on a
 copy of the base application you own.
 
+The full working repository, which does contain the base APK and the decoded tree, is
+private.
+
 ## Status (Dec 30, 2026)
 
 Samsung My Files 15.6.03.3 (Android 16 / One UI 8) rebuilt as its own package
@@ -15,72 +18,89 @@ it, without needing Samsung's signature.
 
 - Installs and launches as a separate package.
 - Files list loads; several parts of the UI are still missing or unstable.
-- Manage storage no longer crashes; the entry takes the app's own unsupported path
-  (see below).
-- Activity transitions are applied by the app itself (see below).
+- Manage storage no longer crashes; the entry takes the app's own unsupported path.
+- Activity transitions are applied by the app itself.
 - Open question: an extra launcher icon appears after install (unresolved).
 
 ## What is in here
 
 | Path | What it is |
 | --- | --- |
-| `tools/axml.py` | parser/builder for the binary Android XML (AXML) manifest, including its string pool |
-| `tools/patch_manifest.py` | rewrites the package name, provider authorities and declared permission names in the binary manifest |
-| `tools/build.sh` | the build: rebuild the dex from a decoded tree, repack the original APK with the patched manifest/resources, align and sign |
+| `tools/axml.py` | parser/builder for the binary Android XML (AXML) manifest and its string pool |
+| `tools/patch_manifest.py` | rewrites package name, provider authorities and permission names, typed **and** raw value |
+| `tools/patch_arsc.py` | renames the package inside `resources.arsc` |
+| `tools/build.sh` | the whole pipeline, original APK to signed APK |
 | `patches/` | five smali patches, applied to the decoded tree with `patch -p1` |
 
-`tools/build.sh` expects files this repository does not ship: `base/<original>.apk`,
-`tree/` (the decoded project), `resources/AndroidManifest.xml`,
-`resources/resources.arsc`, `tools/apktool.jar` and `keystore/<debug>.keystore`. Point it
-at your own copies.
+`tools/build.sh` needs files this repository does not ship: the original APK, apktool,
+and the debug keystore. It takes them as parameters (`BASE`, `APKTOOL`, `KEYSTORE`) with
+the working repository's paths as defaults, and it decodes its own tree, so no decoded
+or hand-patched file is needed.
 
 ## Pipeline
 
-1. `apktool d` the original APK once (pristine copy).
-2. Apply the patches in `patches/` to the decoded tree with `patch -p1` from the tree
-   root. They apply cleanly to a fresh decode of 15.6.03.3.
-3. `apktool b` the tree. Resource compilation is not used: the APK is repacked from the
-   original, so only the `classes*.dex` output of this step matters.
-4. Repack the **original** zip, substituting `AndroidManifest.xml` (patched binary),
-   `resources.arsc` (patched table) and the three dex files, and dropping `SEC-INF/*`,
-   the original signatures and two large unused assets. Native libraries come from the
-   original APK this way.
-5. `zipalign -p -f 4`, then `apksigner sign` with the same debug key for every build.
+1. `patch_manifest.py` reads `AndroidManifest.xml` from the original APK and writes the
+   patched binary manifest.
+2. `patch_arsc.py` reads `resources.arsc` from the original APK and writes the patched
+   table.
+3. `apktool d` decodes the original APK, then the script sets `minSdkVersion` in
+   `apktool.yml` (see below).
+4. Every patch in `patches/` is applied with `patch -p1`. A patch that does not apply
+   stops the build.
+5. `apktool b` rebuilds the dex. Resource compilation is not used: the APK is repacked
+   from the original. The script checks that all three dex files exist, are non-empty
+   and that `dexdump` parses each. Any failure other than the expected resource-compile
+   one stops the build with apktool's real log.
+6. The original zip is repacked with the patched manifest, the patched table and the
+   rebuilt dex, dropping `SEC-INF/*`, the original signatures and two large unused
+   assets. Native libraries come from the original APK this way.
+7. `zipalign -p -f 4`, then `apksigner sign`.
 
-Toolchain: JDK 17, apktool 2.11.1, Android build-tools 34+ (`zipalign`, `apksigner`),
-python3. No Gradle, no Android SDK build.
+Toolchain: JDK 17, apktool 2.11.1, Android build-tools 34+ (`zipalign`, `apksigner`,
+`dexdump`), python3. No Gradle, no Android SDK build.
+
+## Reproducibility
+
+Both patchers reproduce the artefacts that were originally fixed by hand, byte for byte:
+
+| Output | md5 |
+| --- | --- |
+| `patch_manifest.py` on the base APK | `096c96820634955ca452b45813d10606` |
+| `patch_arsc.py` on the base APK | `2294cf0790b60e90114511285685bdf6` |
+
+`patch_arsc.py` only overwrites the 128-character UTF-16 package name field in the
+`ResTable_package` header; no offset moves, which is why the result is byte-identical.
+The two package names must be the same length in the manifest (both 27 characters here),
+because the string-pool rewrite keeps every resource offset valid.
+
+`apktool.yml` is set to `minSdkVersion: 33` because apktool 2.11.1 derives the dex
+version from it and aborts with `dexVersion must be within [0, 999]` at the APK's real
+value (36). The APK's real `minSdkVersion`/`targetSdkVersion` (36/37) come from the
+patched manifest, so this only affects the dex header (dalvik 040).
 
 ## Identity patching: two bugs that cost hours
-
-`tools/patch_manifest.py` rewrites the package name, provider authorities and declared
-permission names in the binary manifest. Two things must both be rewritten:
 
 1. **The typed value and the raw value.** Every string attribute in a binary AXML stores
    its value twice: the typed `data` index and a `rawValue` string index. Android's
    installer reads the raw one. Patching only `data` leaves the original package name in
    the file and `pm install` answers
    `INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.sec.android.app.myfiles`.
-   The script normalises every string attribute so raw == typed.
+   `patch_manifest.py` writes both indices for every attribute it rewrites.
 2. **`SEC-INF/buildinfo.xml`.** Samsung ships signed build metadata inside the APK that
    names the original package. It must be deleted, otherwise the device still resolves
    the APK to the system package and install fails the same way.
 
-`resources.arsc` carries the package name too and is patched separately.
-
-Component class names are left untouched, so layouts and resource references still
-resolve.
+`resources.arsc` carries the package name too and is patched separately. Component class
+names are left untouched, so layouts and resource references still resolve.
 
 ## Samsung-only APIs that kill the process
 
-Each of these throws `SecurityException` or `NullPointerException` for an app without
-Samsung's signature:
-
-| Call | Fix |
-| --- | --- |
-| `MenuAppUpdateChecker.checkAppUpdate` / `checkAppUpdateStates` | stubbed to `return-void` (`patches/smali_classes3_..._MenuAppUpdateChecker.patch`) |
-| `tl.x1.l(Context)` = `isMainUser()` -> `UserManager.semGetSemUserInfo` (needs `QUERY_USERS`) | stubbed to return `true` (`patches/smali_classes3_tl_x1.patch`) |
-| `xm.q.a(Context)` -> `SemEventDelegationManager` via `SemUnionManager` | stubbed to `return-void` (`patches/smali_classes3_xm_q.patch`) |
-| Manage storage -> Samsung Settings `MyFilesProvider` | support check forced to the unsupported branch (`patches/smali_classes3_rl_d_manage_storage.patch`) |
+| Call | Fix | Patch |
+| --- | --- | --- |
+| `MenuAppUpdateChecker.checkAppUpdate` / `checkAppUpdateStates` | stubbed to `return-void` | `patches/smali_classes3_..._MenuAppUpdateChecker.patch` |
+| `tl.x1.l(Context)` = `isMainUser()` -> `UserManager.semGetSemUserInfo` (needs `QUERY_USERS`) | stubbed to return `true` | `patches/smali_classes3_tl_x1.patch` |
+| `xm.q.a(Context)` -> `SemEventDelegationManager` via `SemUnionManager` | stubbed to `return-void` | `patches/smali_classes3_xm_q.patch` |
+| Manage storage -> Samsung Settings `MyFilesProvider` | support check forced to the unsupported branch | `patches/smali_classes3_rl_d_manage_storage.patch` |
 
 Patching `tl.x1.l` at the source covers every caller of the user-info check.
 
@@ -99,9 +119,8 @@ com.moodahmad.filez.manager requires com.sec.android.app.myfiles.permission.READ
 com.sec.android.app.myfiles.permission.WRITE
 ```
 
-inside the controller's coroutine, and kills the process. The crash path is
-`ManageStorageHomePage.onCreateController` -> `li.d.create` -> `rk.b.<init>` -> the
-coroutine body in `am/c.smali` (`loadHomeSummary`), which queries the provider.
+inside the controller's coroutine (`ManageStorageHomePage.onCreateController` ->
+`li.d.create` -> `rk.b.<init>` -> `am/c.smali`), and kills the process.
 
 `rl/d.smali` is where the entry decides between opening the page (`Lrm/h;->e0`) and the
 app's own unsupported fallback. The patch forces the fallback: the app logs
@@ -123,8 +142,8 @@ its theme sets no `windowAnimationStyle`, so nothing animated.
 `MainActivity1-4` extend `MainActivity` and inherit it.
 
 **Do not use `Activity.setOverrideActivityTransition`.** On this device (Samsung Android
-16, `SDK_INT` 36) the framework does not ship
-`setOverrideActivityTransition(III)V` at all; calling it throws
+16, `SDK_INT` 36) the framework does not ship `setOverrideActivityTransition(III)V` at
+all; calling it throws
 
 ```
 java.lang.NoSuchMethodError: No virtual method setOverrideActivityTransition(III)V in
@@ -134,9 +153,42 @@ class Landroid/app/Activity; or its super classes
 and killed the app. An `SDK_INT` guard does not help, because the method is absent from
 `framework.jar`, not merely new.
 
-Note what `overridePendingTransition` can and cannot do: set inside an activity it
-affects the transitions that activity starts (opening another activity, or its own
-finish). The launcher-to-app open animation is decided by the system.
+## Audit findings and status
+
+An outside static audit raised five points. What was done:
+
+1. **`patch_manifest.py` only patched the typed value.** Fixed: every string attribute
+   it rewrites now gets both the typed `data` index and the `rawValue` index set to the
+   same new string. Its output is byte-identical to the manifest that was previously
+   fixed by hand (`096c96820634955ca452b45813d10606`), which is the proof it does what
+   the hand fix did. The source APK and the output path are parameters; the hardcoded
+   `models/...apk` and `/tmp/manifest_patched.bin` are gone.
+2. **No reproducible `resources.arsc` patch.** Fixed: `tools/patch_arsc.py` renames the
+   package in the `ResTable_package` header and reproduces the existing table byte for
+   byte (`2294cf0790b60e90114511285685bdf6`).
+3. **`build.sh` swallowed apktool failures with `|| true`.** Fixed: the step runs with
+   its output captured; the expected resource-compile failure is recognised from the log
+   and the build continues only if all three dex files exist, are non-empty and parse
+   with `dexdump`. Any other failure stops the build and prints apktool's log.
+4. **The pipeline depended on hand-made files.** Fixed: `build.sh` runs the whole chain,
+   original APK -> patched manifest -> patched table -> decode -> patches -> dex ->
+   repack -> align -> sign, with every path a parameter.
+5. **The README recorded none of this.** This section, plus the caveats below.
+
+## Known caveats
+
+- `overridePendingTransition` set inside an activity affects the transitions that
+  activity starts (opening another screen, or its own finish). It may not animate the
+  activity's own entry from the launcher: that is the system's decision, and the API
+  that would override it is missing from this device's framework.
+- The `isMainUser` / Samsung-API stubs are deliberate compatibility choices, not fixes.
+  Each changes behaviour on Samsung-only paths and needs per-screen testing; a stubbed
+  call that returned real data on a Samsung-signed build now returns `true` or does
+  nothing.
+- The rebuilt dex files are dalvik 040 instead of the original 039 (see the
+  `minSdkVersion` note). Harmless while `minSdk` is 36, but it is a difference from the
+  original APK.
+- An extra launcher icon still appears after install (unresolved).
 
 ## Applying the patches
 
